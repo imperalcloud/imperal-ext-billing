@@ -171,7 +171,7 @@ async def billing_dashboard(
                 uid, period, filter_app, filter_type, offset, tz=tz,
             )
         elif tab == "llm_costs":
-            content = await _build_llm_costs(uid, period, offset=offset, tz=tz)
+            content = await _build_llm_costs(uid, period, cut=filter_type or "day")
         elif tab == "pricing":
             content = await _build_pricing()
         else:

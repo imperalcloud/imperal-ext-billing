@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from imperal_sdk import ui
-from queries_analytics import get_llm_costs_history  # Sprint 4 — top-level to avoid cross-ext re-import
 
 from app import get_pricing_config, humanize_tool, humanize_reason, format_time
 # Sprint 4 (2026-04-28) — _period_selector inlined below to break circular import

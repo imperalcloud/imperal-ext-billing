@@ -15,7 +15,7 @@ log = logging.getLogger("billing")
 
 # ─── Extension ────────────────────────────────────────────────────────── #
 
-ext = Extension("billing", version="2.9.0", capabilities=["billing:read", "billing:write"],
+ext = Extension("billing", version="2.10.0", capabilities=["billing:read", "billing:write"],
     system=True,  # Imperal-owned platform app (mirrors admin/marketplace) —
     # first-party, hidden from Marketplace search, auto-installed for every
     # user. Was missing here (same latent gap found+fixed on developer-ext,
@@ -182,6 +182,22 @@ async def get_pricing_config() -> dict:
 
     platform_fees = await get_platform_fees()
     return {"extensions": extensions, "platform_fees": platform_fees}
+
+
+async def gateway_get(path: str, timeout: float = 5.0):
+    """GET one of the gateway's doors as this extension's service; the parsed JSON, or None on any miss.
+    The one way this extension reads the gateway (platform fees, metered usage, model calls)."""
+    try:
+        import httpx
+        gw = os.environ.get("IMPERAL_GATEWAY_URL", "http://104.224.88.155:8085")
+        async with httpx.AsyncClient(base_url=gw, timeout=timeout) as c:
+            resp = await c.get(path, headers={"X-Service-Token": os.environ.get("AUTH_SERVICE_TOKEN", "")})
+        if resp.status_code == 200:
+            return resp.json()
+        log.warning("gateway %s: HTTP %s", path.split("?")[0], resp.status_code)
+    except Exception as e:
+        log.warning("gateway %s failed: %s", path.split("?")[0], e)
+    return None
 
 
 async def get_platform_fees() -> dict:

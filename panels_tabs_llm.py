@@ -1,159 +1,103 @@
-"""Billing · LLM Costs tab builder (split from panels_tabs.py).
+"""Billing · LLM Costs tab (billing spec K.3, 2026-12-12).
 
-Sprint 4 (2026-04-28). Imported back into panels_tabs.py for compatibility
-with panels_dashboard.py's existing import line.
+The user's own model calls exactly as the gateway recorded and charged them -- the same rows the admin sees and the
+money moved by (GET /v1/internal/billing/llm-usage, filtered to this user). One form on every surface: fresh input,
+cache read, cache write, output, cost in credits; cut by day, task or model; the service part (judges, checks,
+memory, routing) on its own line -- the price of ICNLI's quality, never hidden.
 """
 from __future__ import annotations
 
 from imperal_sdk import ui
 
-from queries_analytics import get_llm_costs_history
 from panels_tabs_helpers import _period_selector
 
+# The gateway's service purposes (app/billing/llm_calls.py SERVICE_PURPOSES): their rows are the service line.
+SERVICE_PURPOSES = frozenset({"judge", "entry", "compaction", "repo_memory", "suggestions", "narration", "routing",
+                              "step_reclassify", "tool_picker", "action_narrator", "chain_narrative", "navigate",
+                              "consent"})
+CUTS = {"day": ("By day", "Day (UTC)"), "purpose": ("By task", "Task"), "model": ("By model", "Model")}
+PERIOD_DAYS = {"today": 1, "7d": 7, "30d": 30, "all": 92}
 
-# ---------------------------------------------------------------------
 
-async def _build_llm_costs(
-    user_id: str,
-    period: str = "7d",
-    offset: int = 0,
-    tz: str = "UTC",
-) -> object:
-    """Render LLM Costs tab - per-action card with per-purpose breakdown."""
-    result = await get_llm_costs_history(
-        user_id=user_id, period=period, limit=20, offset=offset,
-    )
+def _k(n) -> str:
+    """3100 -> "3.1k", 12000 -> "12k", 2_400_000 -> "2.4M" (the desktop and the terminal say it the same way)."""
+    n = int(n or 0)
+    one = lambda x: f"{x:.1f}".rstrip("0").rstrip(".")  # noqa: E731
+    if n >= 1_000_000:
+        return f"{one(n / 1_000_000)}M"
+    if n >= 1_000:
+        return f"{one(n / 1_000)}k"
+    return str(n)
 
-    stats_row = ui.Stats(columns=4, children=[
-        ui.Stat(
-            label="Total Cost",
-            value=f"${result['total_cost_usd']:.4f}",
-            color="green",
-        ),
-        ui.Stat(
-            label="Total Tokens",
-            value=f"{result['total_tokens']:,}",
-            color="cyan",
-        ),
-        ui.Stat(
-            label="BYOLLM Actions",
-            value=f"{result['byollm_count']} / {result['total_actions']}",
-            color="purple",
-        ),
-        ui.Stat(
-            label="Total Actions",
-            value=str(result["total_actions"]),
-            color="blue",
-        ),
-    ])
 
-    intro = ui.Alert(
-        title="LLM Costs (action_ledger, NOT wallet)",
-        message=(
-            "Per-purpose breakdown of every LLM call your actions made: "
-            "routing / execution / navigate / chain_narrative / judge - "
-            "each with provider, model, input/output tokens, and USD cost "
-            "computed from the admin Pricing table. BYOLLM actions show "
-            "$0.00 (you pay your provider directly). Pre-Sprint-4 rows "
-            "lack per-purpose data and show 'Pre-Sprint-4 audit data' - "
-            "new chains populate the full breakdown."
-        ),
-        type="info",
-    )
+def split_line(t: dict) -> str:
+    """PURE. "in 3.1k · cache 12k · write 0 · out 100 · 71 credits" -- the K.3 form."""
+    return (f"in {_k(t.get('fresh_in'))} · cache {_k(t.get('cache_read'))} · write {_k(t.get('cache_write'))} · "
+            f"out {_k(t.get('out'))} · {int(t.get('credits') or 0):,} credits")
 
-    actions = result["actions"]
-    if not actions:
-        empty = ui.Alert(
-            title="No LLM activity",
-            message=f"No actions in the last {period}. Adjust period filter or check back later.",
-            type="info",
-        )
-        return ui.Stack(children=[
-            _period_selector(period, "llm_costs"),
-            intro,
-            stats_row,
-            empty,
-        ], gap=2)
 
-    cards = []
-    for action in actions:
-        is_byollm = bool(action.get("is_byollm_chain"))
-        per_purpose = action.get("llm_per_purpose") or {}
-        total_cost = float(action.get("llm_total_cost_usd", 0) or 0)
-        total_in = sum(int(p.get("input_tokens", 0) or 0) for p in per_purpose.values())
-        total_out = sum(int(p.get("output_tokens", 0) or 0) for p in per_purpose.values())
+def rows_of(usage: dict | None, cut: str) -> list[dict]:
+    """PURE. One plain-string row per key (DataTable cells are strings); a service task is marked."""
+    out = []
+    items = (usage or {}).get("items") or []
+    if cut != "day":
+        items = sorted(items, key=lambda i: -int(i.get("credits") or 0))
+    for it in items:
+        key = it.get("key") or "(none)"
+        if cut == "purpose" and key in SERVICE_PURPOSES:
+            key = f"{key} (service)"
+        out.append({"key": key, "calls": f"{int(it.get('calls') or 0):,}", "in": _k(it.get("fresh_in")),
+                    "cache": _k(it.get("cache_read")), "write": _k(it.get("cache_write")), "out": _k(it.get("out")),
+                    "credits": f"{int(it.get('credits') or 0):,}"})
+    return out
 
-        header_label = (
-            f"{action.get('app_id', '?')}/{action.get('tool_name', '?')}  "
-            f"-  {action.get('action_type', '?')}  "
-            f"-  {int(action.get('duration_ms', 0) or 0)/1000:.1f}s  "
-            f"-  {action.get('status', '?')}"
-        )
 
-        if per_purpose:
-            purpose_rows = []
-            for purpose, agg in per_purpose.items():
-                cost_label = "$0.00 (BYOLLM)" if agg.get("is_byollm") else f"${agg.get('cost_usd', 0):.4f}"
-                purpose_rows.append({
-                    "purpose": purpose,
-                    "provider": agg.get("provider", ""),
-                    "model": agg.get("model", ""),
-                    "input": f"{agg.get('input_tokens', 0):,}",
-                    "output": f"{agg.get('output_tokens', 0):,}",
-                    "cost": cost_label,
-                })
-            purpose_table = ui.DataTable(
-                columns=[
-                    {"key": "purpose", "label": "Purpose"},
-                    {"key": "provider", "label": "Provider"},
-                    {"key": "model", "label": "Model"},
-                    {"key": "input", "label": "Input"},
-                    {"key": "output", "label": "Output"},
-                    {"key": "cost", "label": "Cost"},
-                ],
-                rows=purpose_rows,
-            )
-        else:
-            if action.get("llm_model"):
-                purpose_table = ui.Alert(
-                    title="Pre-Sprint-4 audit data",
-                    message=(
-                        f"Legacy: {action.get('llm_provider', '?')}/{action.get('llm_model', '?')}, "
-                        f"{action.get('llm_total_calls', 0)} calls, "
-                        f"{action.get('llm_total_tokens', 0):,} tokens"
-                    ),
-                    type="info",
-                )
-            else:
-                purpose_table = ui.Alert(
-                    title="No LLM calls",
-                    message="This action did not invoke any LLM (cache hit or system-only).",
-                    type="info",
-                )
+def service_part(by_purpose: dict | None) -> dict:
+    """PURE. The service purposes summed: what ICNLI's checks cost, shown apart from the work."""
+    t = {"calls": 0, "fresh_in": 0, "cache_read": 0, "cache_write": 0, "out": 0, "credits": 0}
+    for it in (by_purpose or {}).get("items") or []:
+        if (it.get("key") or "") in SERVICE_PURPOSES:
+            for f in t:
+                t[f] += int(it.get(f) or 0)
+    return t
 
-        footer_label = f"Total: {total_in:,} in / {total_out:,} out"
-        if is_byollm:
-            footer_label += "  -  $0.00 (BYOLLM)"
-        else:
-            footer_label += f"  -  ${total_cost:.4f}"
 
-        cards.append(ui.Card(
-            title=header_label,
-            content=ui.Stack(children=[
-                ui.Text(
-                    f"trace_id: {action.get('trace_id', '?')}  -  "
-                    f"chain_id: {action.get('chain_id', '?') or '-'}  -  "
-                    f"{action.get('created_at', '?')}",
-                    variant="caption",
-                ),
-                purpose_table,
-                ui.Text(footer_label, variant="body"),
-            ], gap=1),
-        ))
+def _cut_selector(current: str, period: str):
+    return ui.Stack(direction="h", gap=1, children=[
+        ui.Button(label, size="sm", variant="primary" if current == c else "ghost",
+                  on_click=ui.Call("__panel__dashboard", section="analytics", tab="llm_costs", period=period,
+                                   view="", event_id="", app_id="", filter_type=c))
+        for c, (label, _) in CUTS.items()])
 
-    return ui.Stack(children=[
-        _period_selector(period, "llm_costs"),
-        intro,
-        stats_row,
-        *cards,
-    ], gap=2)
+
+async def _build_llm_costs(user_id: str, period: str = "7d", cut: str = "day", **_ignored) -> object:
+    """Render the LLM Costs tab from the recorded calls (K.3)."""
+    from queries_llm_usage import get_llm_usage
+    cut = cut if cut in CUTS else "day"
+    days = PERIOD_DAYS.get(period, 7)
+    usage = await get_llm_usage(user_id, days, cut)
+    by_purpose = usage if cut == "purpose" else await get_llm_usage(user_id, days, "purpose")
+    head = [_period_selector(period, "llm_costs"), _cut_selector(cut, period)]
+    if usage is None:
+        return ui.Stack(children=head + [ui.Alert(
+            title="Model usage not readable now",
+            message="The gateway's call records could not be read -- no figures are shown rather than guessed ones.",
+            type="warning")], gap=2)
+    total = usage.get("total") or {}
+    service = service_part(by_purpose)
+    work = {f: int(total.get(f) or 0) - service[f] for f in service}
+    summary = ui.Card(title="Model calls, " + ("today" if days == 1 else f"last {days} days"), content=ui.Stack(
+        children=[
+            ui.Text("Total: " + split_line(total), variant="body"),
+            ui.Text("Work: " + split_line(work), variant="caption"),
+            ui.Text("Service (judges, checks, memory, routing): " + split_line(service), variant="caption"),
+            ui.Text("The same records your balance was charged by. in = fresh input, cache = read from the "
+                    "provider's cache, write = written to it, out = output.", variant="caption"),
+        ], gap=1))
+    rows = rows_of(usage, cut)
+    table = ui.DataTable(columns=[
+        {"key": "key", "label": CUTS[cut][1]}, {"key": "calls", "label": "Calls"}, {"key": "in", "label": "In"},
+        {"key": "cache", "label": "Cache"}, {"key": "write", "label": "Write"}, {"key": "out", "label": "Out"},
+        {"key": "credits", "label": "Credits"}], rows=rows) if rows else ui.Alert(
+        title="No model calls", message="No calls were recorded in this period.", type="info")
+    return ui.Stack(children=head + [summary, table], gap=2)
