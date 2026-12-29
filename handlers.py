@@ -23,9 +23,10 @@ class EmptyParams(BaseModel):
 
 class ExportCsvParams(BaseModel):
     """Parameters for CSV export."""
-    period: str = Field(default="all", description="Time period: today, 7d, 30d, all")
+    period: str = Field(default="all", description="Time period: today, 7d, 30d, 90d, all")
     app_id: str = Field(default="", description="Filter by extension (optional)")
-    tx_type: str = Field(default="", description="Filter by type: deduct, credit (optional)")
+    tx_type: str = Field(default="", description="Filter by type: deduct, credit, or ledger op (optional)")
+    category: str = Field(default="", description="Filter by ledger category path (optional)")
 
 
 # ─── Existing Handlers ────────────────────────────────────────────────── #
@@ -168,11 +169,37 @@ async def fn_spending_report(ctx, params: EmptyParams) -> ActionResult:
 @chat.function(
     "export_csv",
     action_type="read",
-    description="Export transaction history as CSV.",
+    description="Export canonical ledger transaction history as CSV from the billing gateway.",
     data_model=CsvExport,
 )
 async def fn_export_csv(ctx, params: ExportCsvParams) -> ActionResult:
     try:
+        import gateway_billing as gw
+
+        start, end = gw.period_to_date_range(params.period)
+        op_map = {"deduct": "charge", "credit": "credit"}
+        op_filter = op_map.get(params.tx_type, params.tx_type) or None
+        csv_str = await gw.export_ledger_csv(
+            ctx,
+            start=start,
+            end=end,
+            category=getattr(params, "category", "") or None,
+            app_id=params.app_id or None,
+            op=op_filter,
+        )
+        if csv_str is not None:
+            lines = [ln for ln in csv_str.splitlines() if ln.strip()]
+            count = max(0, len(lines) - 1)
+            return ActionResult.success(
+                data=CsvExport(
+                    csv=csv_str,
+                    filename=f"billing-ledger-{params.period}.csv",
+                    count=count,
+                ),
+                summary=f"Exported {count} ledger entries ({params.period}) from gateway.",
+            )
+
+        # Fallback only if gateway CSV endpoint is unreachable (e.g. offline/legacy test harness)
         uid = _user_id(ctx)
         result = await queries.get_transaction_history(
             uid, limit=10_000, offset=0,

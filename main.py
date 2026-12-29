@@ -5,10 +5,13 @@ import sys, os
 _dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _dir)
 for _m in [k for k in sys.modules if k in (
-    "app", "handlers", "handlers_payment", "handlers_money", "handlers_bulk", "handlers_account", "skeleton",
-    "queries", "queries_analytics", "models_account", "account_data", "formatters",
+    "app", "gateway_billing", "payment_providers",
+    "handlers", "handlers_payment", "handlers_money", "handlers_bulk", "handlers_account", "skeleton",
+    "queries", "queries_analytics", "queries_llm_usage", "models", "models_account", "account_data", "formatters",
     "tray",
-    "panels", "panels_account", "panels_account_sections", "panels_dashboard", "panels_tabs", "panels_views",
+    "panels", "panels_topup", "panels_analytics", "panels_ledger",
+    "panels_account", "panels_account_sections", "panels_dashboard", "panels_tabs", "panels_tabs_helpers",
+    "panels_tabs_llm", "panels_views",
     "panels_center", "panels_right",
 )]:
     del sys.modules[_m]

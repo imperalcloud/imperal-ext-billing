@@ -15,7 +15,7 @@ log = logging.getLogger("billing")
 
 # ─── Extension ────────────────────────────────────────────────────────── #
 
-ext = Extension("billing", version="2.10.0", capabilities=["billing:read", "billing:write"],
+ext = Extension("billing", version="2.11.0", capabilities=["billing:read", "billing:write"],
     system=True,  # Imperal-owned platform app (mirrors admin/marketplace) —
     # first-party, hidden from Marketplace search, auto-installed for every
     # user. Was missing here (same latent gap found+fixed on developer-ext,
@@ -25,7 +25,7 @@ ext = Extension("billing", version="2.10.0", capabilities=["billing:read", "bill
     # would have silently flipped the DB flag back to 0.
     display_name='Billing',
     description=(
-        'Billing dashboard — check credit balance, review spending history, manage subscription plan, view payment transactions, export usage reports for accounting.'
+        'Billing dashboard - buy credits with modular payment providers, review canonical ledger and activity log, inspect real spend analytics and breakdowns, manage subscription plan, and export usage reports.'
     ),
     icon="icon.svg",
     actions_explicit=True,
@@ -35,31 +35,31 @@ chat = ChatExtension(
     ext,
     "tool_billing_chat",
     description=(
-        "Billing assistant — check credit balance, view spending history, "
-        "subscription plans, and export transactions. All actions cost 0 credits."
+        "Billing assistant - check credit balance, buy credits, inspect canonical ledger and spending breakdown, "
+        "list payment providers, manage subscription plans, and export transactions. All actions cost 0 credits."
     ),
     system_prompt=(
-        "Billing module — the user's account, subscription, saved cards, "
-        "credit balance, payment history, and spending analytics.\n\n"
-        "You can show the user's plan, balance, saved cards, and payment "
-        "history; upgrade or downgrade their plan; and remove a saved card or "
-        "set a different card as the default.\n\n"
-        "Money and destructive actions (upgrade_plan, downgrade_plan, "
+        "Billing module - the user's account, subscription, saved cards, modular payment providers, "
+        "credit balance, canonical ledger, payment history, and spending analytics.\n\n"
+        "You can show the user's plan, balance, saved cards, available payment providers, canonical ledger, "
+        "spending breakdown, and payment history; buy credits (preset or custom amount via any enabled provider); "
+        "upgrade or downgrade their plan; and remove a saved card or set a different card as the default.\n\n"
+        "Money and destructive actions (buy_tokens, upgrade_plan, downgrade_plan, "
         "set_default_payment_method, remove_payment_method) require the user to "
-        "confirm — the system handles the confirmation prompt automatically, so "
+        "confirm - the system handles the confirmation prompt automatically, so "
         "do not invent your own confirmation step.\n\n"
-        "Read tools (no confirmation): get_balance, get_plan, "
-        "list_payment_methods, list_payments, spending_report, topup_status, "
-        "export_csv.\n\n"
+        "Read tools (no confirmation): get_balance, get_plan, list_payment_providers, "
+        "list_payment_methods, list_payments, get_ledger, get_ledger_summary, "
+        "spending_report, topup_status, export_csv.\n\n"
         "SEVERAL CARDS AT ONCE: when the user names more than one card in a "
         "single breath (\"remove the two old visas\", \"delete 4242 and 5555\"), "
-        "call bulk_remove_payment_methods ONCE with every card in pm_ids — "
+        "call bulk_remove_payment_methods ONCE with every card in pm_ids - "
         "never loop remove_payment_method, which fires one confirmation per "
         "card. Entries may be a pm_id, the last four digits, or \"visa 4242\"; "
         "an ambiguous term is reported with its candidates rather than "
         "guessed. Partial success is reported per card: lead with the cards "
         "that WERE removed, then name the ones the server refused.\n\n"
-        "Adding a card and buying credits are done in the billing panel."
+        "Adding a new card is done in the billing panel."
     ),
 )
 

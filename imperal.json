@@ -1,10 +1,10 @@
 {
   "manifest_schema_version": 3,
-  "sdk_version": "6.10.0",
+  "sdk_version": "6.19.7",
   "app_id": "billing",
-  "version": "2.10.0",
+  "version": "2.11.0",
   "name": "Billing",
-  "description": "Billing dashboard — check credit balance, review spending history, manage subscription plan, view payment transactions, export usage reports for accounting.",
+  "description": "Billing dashboard - buy credits with modular payment providers, review canonical ledger and activity log, inspect real spend analytics and breakdowns, manage subscription plan, and export usage reports.",
   "icon": "icon.svg",
   "actions_explicit": true,
   "system": true,
@@ -513,7 +513,7 @@
     },
     {
       "name": "export_csv",
-      "description": "Export transaction history as CSV.",
+      "description": "Export canonical ledger transaction history as CSV from the billing gateway.",
       "action_type": "read",
       "chain_callable": true,
       "effects": [],
@@ -523,7 +523,7 @@
         "properties": {
           "period": {
             "default": "all",
-            "description": "Time period: today, 7d, 30d, all",
+            "description": "Time period: today, 7d, 30d, 90d, all",
             "title": "Period",
             "type": "string"
           },
@@ -535,8 +535,14 @@
           },
           "tx_type": {
             "default": "",
-            "description": "Filter by type: deduct, credit (optional)",
+            "description": "Filter by type: deduct, credit, or ledger op (optional)",
             "title": "Tx Type",
+            "type": "string"
+          },
+          "category": {
+            "default": "",
+            "description": "Filter by ledger category path (optional)",
+            "title": "Category",
             "type": "string"
           }
         },
@@ -1353,6 +1359,845 @@
           "items"
         ],
         "title": "PaymentHistory",
+        "type": "object",
+        "x-sdl": "entity-list"
+      },
+      "event": "",
+      "background": false,
+      "long_running": false,
+      "scopes": [],
+      "owner_chat_tool": "tool_billing_chat"
+    },
+    {
+      "name": "list_payment_providers",
+      "description": "List all enabled modular payment providers available for credit top-ups (cards, wallets, crypto, etc.) and their capabilities.",
+      "action_type": "read",
+      "chain_callable": true,
+      "effects": [],
+      "id_projection": "",
+      "params_schema": {
+        "properties": {},
+        "title": "EmptyParams",
+        "type": "object"
+      },
+      "return_schema": {
+        "$defs": {
+          "PaymentProviderEntity": {
+            "description": "One enabled modular payment provider advertised by the gateway.",
+            "properties": {
+              "id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "title": "Id"
+              },
+              "title": {
+                "title": "Title",
+                "type": "string"
+              },
+              "kind": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Kind"
+              },
+              "subtitle": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Subtitle"
+              },
+              "description": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Description"
+              },
+              "status": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Status"
+              },
+              "url": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Url"
+              },
+              "label": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Label"
+              },
+              "flow": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Flow"
+              },
+              "is_default": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Is Default"
+              },
+              "capabilities": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Capabilities"
+              }
+            },
+            "required": [
+              "id",
+              "title"
+            ],
+            "title": "PaymentProviderEntity",
+            "type": "object",
+            "x-sdl": "entity"
+          }
+        },
+        "description": "sdl.EntityList of available payment providers.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/PaymentProviderEntity"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Total"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Page"
+          },
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "default_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Default Provider"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PaymentProviderList",
+        "type": "object",
+        "x-sdl": "entity-list"
+      },
+      "event": "",
+      "background": false,
+      "long_running": false,
+      "scopes": [],
+      "owner_chat_tool": "tool_billing_chat"
+    },
+    {
+      "name": "get_ledger",
+      "description": "Read the user's canonical credit ledger (activity log) from the gateway with optional period, category, app, and op filters.",
+      "action_type": "read",
+      "chain_callable": true,
+      "effects": [],
+      "id_projection": "",
+      "params_schema": {
+        "properties": {
+          "period": {
+            "default": "30d",
+            "description": "Time period: today, 7d, 30d, 90d, all.",
+            "title": "Period",
+            "type": "string"
+          },
+          "category": {
+            "default": "",
+            "description": "Optional category filter (e.g. model, apps, topups, refunds).",
+            "title": "Category",
+            "type": "string"
+          },
+          "app_id": {
+            "default": "",
+            "description": "Optional extension app_id filter.",
+            "title": "App Id",
+            "type": "string"
+          },
+          "op": {
+            "default": "",
+            "description": "Optional ledger op filter (charge, credit, refund, burn, clawback).",
+            "title": "Op",
+            "type": "string"
+          },
+          "cursor": {
+            "default": "",
+            "description": "Optional keyset cursor from a previous page.",
+            "title": "Cursor",
+            "type": "string"
+          },
+          "limit": {
+            "default": 50,
+            "description": "Page size (1..200).",
+            "maximum": 200,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "title": "LedgerQueryParams",
+        "type": "object"
+      },
+      "return_schema": {
+        "$defs": {
+          "LedgerEntryEntity": {
+            "description": "One row from the canonical gateway /v1/billing/ledger.",
+            "properties": {
+              "id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "title": "Id"
+              },
+              "title": {
+                "title": "Title",
+                "type": "string"
+              },
+              "kind": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Kind"
+              },
+              "subtitle": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Subtitle"
+              },
+              "description": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Description"
+              },
+              "status": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Status"
+              },
+              "url": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Url"
+              },
+              "event_id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Event Id"
+              },
+              "at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "At"
+              },
+              "amount": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Amount"
+              },
+              "category": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Category"
+              },
+              "label": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Label"
+              },
+              "op": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Op"
+              },
+              "app_id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "App Id"
+              },
+              "tool_name": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Tool Name"
+              },
+              "turn_id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Turn Id"
+              }
+            },
+            "required": [
+              "id",
+              "title"
+            ],
+            "title": "LedgerEntryEntity",
+            "type": "object",
+            "x-sdl": "entity"
+          }
+        },
+        "description": "Paginated ledger page from /v1/billing/ledger.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/LedgerEntryEntity"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Total"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Page"
+          },
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Next Cursor"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Timezone"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "LedgerPageEntity",
+        "type": "object",
+        "x-sdl": "entity-list"
+      },
+      "event": "",
+      "background": false,
+      "long_running": false,
+      "scopes": [],
+      "owner_chat_tool": "tool_billing_chat"
+    },
+    {
+      "name": "get_ledger_summary",
+      "description": "Get the canonical spending and credit breakdown from the gateway ledger, grouped by category, app, day, or turn.",
+      "action_type": "read",
+      "chain_callable": true,
+      "effects": [],
+      "id_projection": "",
+      "params_schema": {
+        "properties": {
+          "period": {
+            "default": "30d",
+            "description": "Time period: today, 7d, 30d, 90d, all.",
+            "title": "Period",
+            "type": "string"
+          },
+          "group_by": {
+            "default": "category",
+            "description": "Breakdown dimension: category, app, day, or turn.",
+            "title": "Group By",
+            "type": "string"
+          },
+          "category": {
+            "default": "",
+            "description": "Optional category filter.",
+            "title": "Category",
+            "type": "string"
+          },
+          "app_id": {
+            "default": "",
+            "description": "Optional extension app_id filter.",
+            "title": "App Id",
+            "type": "string"
+          }
+        },
+        "title": "LedgerSummaryParams",
+        "type": "object"
+      },
+      "return_schema": {
+        "$defs": {
+          "LedgerSummaryBucket": {
+            "description": "One aggregated bucket from /v1/billing/ledger/summary.",
+            "properties": {
+              "id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "title": "Id"
+              },
+              "title": {
+                "title": "Title",
+                "type": "string"
+              },
+              "kind": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Kind"
+              },
+              "subtitle": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Subtitle"
+              },
+              "description": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Description"
+              },
+              "status": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Status"
+              },
+              "url": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Url"
+              },
+              "key": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Key"
+              },
+              "label": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Label"
+              },
+              "amount": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Amount"
+              },
+              "rows": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Rows"
+              },
+              "calls": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Calls"
+              },
+              "cost_usd": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Cost Usd"
+              }
+            },
+            "required": [
+              "id",
+              "title"
+            ],
+            "title": "LedgerSummaryBucket",
+            "type": "object",
+            "x-sdl": "entity"
+          }
+        },
+        "description": "Aggregated ledger breakdown from /v1/billing/ledger/summary.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/LedgerSummaryBucket"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Total"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Page"
+          },
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "group_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Group By"
+          },
+          "total_amount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Total Amount"
+          },
+          "total_rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Total Rows"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Timezone"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "LedgerSummaryEntity",
         "type": "object",
         "x-sdl": "entity-list"
       },
@@ -2191,7 +3036,7 @@
     },
     {
       "name": "buy_tokens",
-      "description": "Buy more credits. Charges the prorated price to the saved default card. Confirmation gate fires automatically; the user must confirm first.",
+      "description": "Buy credits using the selected modular payment provider (or the platform default). Supports preset or custom credit amounts. Charges saved card off-session when supported, or returns a provider checkout/redirect link for redirect/invoice rails (PayPal, Cryptomus, etc.). Confirmation gate fires automatically; the user must confirm first.",
       "action_type": "write",
       "chain_callable": true,
       "effects": [
@@ -2202,17 +3047,29 @@
         "properties": {
           "tokens": {
             "default": 10000,
-            "description": "How many credits to buy.",
+            "description": "How many credits to buy (preset or explicit).",
             "exclusiveMinimum": 0,
             "title": "Tokens",
             "type": "integer"
+          },
+          "custom_tokens": {
+            "default": "",
+            "description": "Optional custom credit amount typed by the user (overrides preset tokens).",
+            "title": "Custom Tokens",
+            "type": "string"
+          },
+          "provider": {
+            "default": "",
+            "description": "Optional payment provider id (e.g. stripe, paypal, cryptomus). Empty = platform default.",
+            "title": "Provider",
+            "type": "string"
           }
         },
         "title": "BuyTokensParams",
         "type": "object"
       },
       "return_schema": {
-        "description": "Result of buy_tokens. Mirrors SDK TopupResult (off-session).",
+        "description": "Result of buy_tokens. Mirrors gateway TopUpResponse (modular provider-aware).",
         "properties": {
           "id": {
             "anyOf": [
@@ -2294,6 +3151,30 @@
             "default": null,
             "title": "Tokens"
           },
+          "price_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Price Cents"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Provider"
+          },
           "succeeded": {
             "anyOf": [
               {
@@ -2329,6 +3210,18 @@
             ],
             "default": null,
             "title": "Payment Intent Id"
+          },
+          "redirect_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Redirect Url"
           }
         },
         "required": [
@@ -2416,7 +3309,7 @@
         "title": "BulkBillingReceipt",
         "type": "object"
       },
-      "event": "",
+      "event": "billing.bulk_remove_payment_methods",
       "background": false,
       "long_running": false,
       "scopes": [],
@@ -3613,7 +4506,6 @@
   "signals": [],
   "schedules": [],
   "required_scopes": [],
-  "icon_size_bytes": 407,
   "lifecycle": {
     "on_install": true,
     "health_check": {
@@ -3645,18 +4537,22 @@
       "icon": "Wallet",
       "refresh": "on_event:billing.deduct,billing.credit",
       "center_overlay": false,
-      "default_width": 320,
-      "min_width": 260,
-      "max_width": 420
+      "stale_while_revalidate": true,
+      "cache_ttl": 60,
+      "default_width": 240,
+      "min_width": 200,
+      "max_width": 320
     },
     {
       "panel_id": "dashboard",
       "slot": "center",
       "title": "Billing",
       "tree": {},
-      "icon": "BarChart3",
+      "icon": "Wallet",
       "refresh": "on_event:billing.deduct,billing.credit",
-      "center_overlay": true
+      "center_overlay": true,
+      "stale_while_revalidate": true,
+      "cache_ttl": 60
     }
   ]
 }

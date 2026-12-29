@@ -52,9 +52,17 @@ class PaymentMethodIdParams(BaseModel):
 
 
 class BuyTokensParams(BaseModel):
-    # Default so a panel submit can never 500 on a missing value; the panel uses a
-    # preset Select (always submits), and Webbee chat passes an explicit amount.
-    tokens: int = Field(default=10000, gt=0, description="How many credits to buy.")
+    # Preset or explicit token count. Default keeps empty panel submits safe;
+    # custom_tokens (when filled) overrides the preset selection.
+    tokens: int = Field(default=10000, gt=0, description="How many credits to buy (preset or explicit).")
+    custom_tokens: str = Field(
+        default="",
+        description="Optional custom credit amount typed by the user (overrides preset tokens).",
+    )
+    provider: str = Field(
+        default="",
+        description="Optional payment provider id (e.g. stripe, paypal, cryptomus). Empty = platform default.",
+    )
 
 
 def _detail(e: httpx.HTTPStatusError) -> str:
@@ -183,30 +191,128 @@ async def fn_set_default_payment_method(ctx, params: PaymentMethodIdParams) -> A
                                 summary="Default card updated." if ok else "Default card not changed.")
 
 
+def _parse_requested_tokens(params) -> tuple[int | None, str | None]:
+    """Resolve effective token count from custom_tokens (priority) or preset tokens."""
+    raw_custom = str(getattr(params, "custom_tokens", "") or "").strip()
+    if raw_custom:
+        cleaned = raw_custom.replace(",", "").replace("_", "").replace(" ", "")
+        if cleaned.lower().endswith("k") and cleaned[:-1].isdigit():
+            val = int(cleaned[:-1]) * 1000
+        elif cleaned.isdigit():
+            val = int(cleaned)
+        else:
+            return None, f"Invalid custom credit amount: '{raw_custom}'. Enter a positive whole number (e.g. 15000)."
+        if val <= 0:
+            return None, "Credit amount must be greater than zero."
+        return val, None
+    val = int(getattr(params, "tokens", 10000) or 10000)
+    if val <= 0:
+        return None, "Credit amount must be greater than zero."
+    return val, None
+
+
 @chat.function(
     "buy_tokens",
     action_type="write",
     effects=["create:topup"],
     event="billing.topup_initiated",
     data_model=TokenPurchaseOutcome,
-    description=("Buy more credits. Charges the prorated price to the saved default card. "
-                 "Confirmation gate fires automatically; the user must confirm first."),
+    description=(
+        "Buy credits using the selected modular payment provider (or the platform default). "
+        "Supports preset or custom credit amounts. Charges saved card off-session when supported, "
+        "or returns a provider checkout/redirect link for redirect/invoice rails (PayPal, Cryptomus, etc.). "
+        "Confirmation gate fires automatically; the user must confirm first."
+    ),
 )
 async def fn_buy_tokens(ctx, params: BuyTokensParams) -> ActionResult:
     import account_data as ad
-    price_cents = ad.price_cents_for_tokens(params.tokens)
+    import gateway_billing as gw
+    import payment_providers as pp
+    from imperal_sdk import ui
+
+    tokens, err = _parse_requested_tokens(params)
+    if err or tokens is None:
+        return ActionResult.error(err or "Invalid credit amount.")
+
+    req_provider = str(getattr(params, "provider", "") or "").strip().lower()
+    has_live_gateway = bool(getattr(getattr(ctx, "billing", None), "_gateway_url", ""))
+
+    # Compute price from live gateway catalog when reachable; fall back to editorial rate.
+    catalog = await pp.load_topup_catalog(ctx) if has_live_gateway else None
+    if catalog is not None:
+        min_tok = catalog.min_tokens
+        max_tok = catalog.max_tokens
+        if tokens < min_tok or tokens > max_tok:
+            return ActionResult.error(
+                f"Amount must be between {min_tok:,} and {max_tok:,} credits."
+            )
+        price_cents = catalog.cents_for_tokens(tokens)
+        prov = catalog.get_provider(req_provider) if req_provider else catalog.default_provider
+        provider_id = prov.id if prov else (req_provider or catalog.default_provider_id or "stripe")
+        off_session = bool(prov.capabilities.off_session) if prov else True
+        if prov and prov.flow in ("redirect", "invoice", "manual"):
+            off_session = False
+    else:
+        price_cents = ad.price_cents_for_tokens(tokens)
+        provider_id = req_provider or "stripe"
+        off_session = True
+
     try:
-        r = await ctx.billing.topup(params.tokens, price_cents, off_session=True)
+        if has_live_gateway:
+            raw = await gw.create_topup_charge(
+                ctx,
+                tokens=tokens,
+                price_cents=price_cents,
+                provider=provider_id,
+                off_session=off_session,
+                save_payment_method=True,
+            )
+            succeeded = bool(raw.get("succeeded", False))
+            requires_action = bool(raw.get("requires_action", False))
+            pi_id = str(raw.get("payment_intent_id") or "")
+            redirect_url = raw.get("redirect_url") or raw.get("checkout_url") or None
+            provider_id = str(raw.get("provider") or provider_id)
+        else:
+            r = await ctx.billing.topup(tokens, price_cents, off_session=True)
+            succeeded = bool(r.succeeded)
+            requires_action = bool(r.requires_action)
+            pi_id = str(r.payment_intent_id or "")
+            redirect_url = None
     except httpx.HTTPStatusError as e:
         return ActionResult.error(_detail(e))      # 402 "Add a payment method first..." surfaces here
     except Exception as e:
         return ActionResult.error(f"Could not buy credits: {e}")
-    data = TokenPurchaseOutcome(tokens=params.tokens, succeeded=r.succeeded,
-                                requires_action=r.requires_action, payment_intent_id=r.payment_intent_id)
-    if r.succeeded:
-        summary = f"Added {params.tokens:,} credits to your balance."
-    elif r.requires_action:
-        summary = "Your bank needs to confirm this payment — open Manage billing to finish."
+
+    data = TokenPurchaseOutcome(
+        tokens=tokens,
+        price_cents=price_cents,
+        provider=provider_id,
+        succeeded=succeeded,
+        requires_action=requires_action,
+        payment_intent_id=pi_id,
+        redirect_url=redirect_url,
+    )
+    price_str = f"${price_cents / 100:,.2f}"
+    card_ui = None
+    if succeeded:
+        summary = f"Added {tokens:,} credits ({price_str}) to your balance."
+    elif redirect_url:
+        summary = f"Continue payment for {tokens:,} credits ({price_str}) via {provider_id}: {redirect_url}"
+        card_ui = ui.Card(
+            title="Complete payment",
+            subtitle=f"{tokens:,} credits - {price_str} via {provider_id.title()}",
+            content=ui.Stack(direction="v", gap=2, children=[
+                ui.Text("Click below to finish checkout with your selected payment provider."),
+                ui.Button(
+                    "Open payment page",
+                    icon="ExternalLink",
+                    variant="primary",
+                    on_click=ui.Open(url=redirect_url),
+                ),
+            ]),
+        )
+    elif requires_action:
+        summary = "Your bank needs to confirm this payment - open Billing to finish."
     else:
-        summary = f"Top-up of {params.tokens:,} credits initiated."
-    return ActionResult.success(data=data, summary=summary)
+        summary = f"Top-up of {tokens:,} credits ({price_str}) initiated."
+    return ActionResult.success(data=data, summary=summary, ui=card_ui)

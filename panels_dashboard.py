@@ -1,10 +1,13 @@
-"""Billing · Center panel — Account (primary) + Invoices + Analytics.
+"""Billing · Center panel - Buy Credits home, Unified Analytics, Canonical Ledger, Plan & Payments.
 
-Structured for human clarity:
-- Top-level `section` switcher:
-  1. "account" / "overview" (default): 2-column clean layout for Plan, Tokens, Payment Methods, Profile
-  2. "invoices": Payment history, receipts and downloadable invoices
-  3. "analytics": Detailed usage charts, extension breakdowns, LLM costs and activity log
+Navigation architecture (single source of truth via imperal-auth-gateway):
+  1. "topup" (default main page): Balance hero + dead-simple credit purchase + modular payment providers + Auto Top-Up
+  2. "analytics": Local-day spend chart, category/extension/turn breakdown, K.3 LLM costs, live pricing schema
+  3. "ledger": Canonical gateway ledger & activity log with filters, keyset pagination, CSV export, and entry drill-down
+  4. "plan": Subscription tier management (Pro / Business / Free / Enterprise)
+  5. "payment_methods": Modular payment provider matrix + saved cards + Billing Portal
+  6. "invoices": Payment receipts and invoices history
+  7. "profile": Company & tax billing profile
 """
 from __future__ import annotations
 
@@ -13,176 +16,212 @@ import logging
 from imperal_sdk import ui
 
 from app import ext, _user_id, get_user_timezone
-from panels_views import (
-    _build_transaction_detail,
-    _build_extension_stats,
-    _build_account_summary,
-)
-from panels_tabs import (
-    _build_overview, _build_transactions, _build_pricing, _build_llm_costs,
-)
 import panels_account as pa
+from panels_topup import build_topup_home, build_providers_overview_card
+from panels_analytics import build_analytics_section
+from panels_ledger import build_ledger_section, build_ledger_entry_detail
+from panels_views import _build_transaction_detail, _build_account_summary
 
 log = logging.getLogger("billing")
 
+_SECTION_ALIASES = {
+    "": "topup",
+    "home": "topup",
+    "credits": "topup",
+    "topup": "topup",
+    "analytics": "analytics",
+    "ledger": "ledger",
+    "log": "ledger",
+    "transactions": "ledger",
+    "plan": "plan",
+    "account": "plan",
+    "overview": "plan",
+    "payment_methods": "payment_methods",
+    "invoices": "invoices",
+    "profile": "profile",
+}
+
+
+def _clean_row_key(val: object) -> str:
+    s = str(val or "").strip()
+    return "" if s in ("", "-", "(none)") else s
+
 
 @ext.panel(
-    "dashboard", slot="center", title="Billing", icon="Wallet",
-    center_overlay=True,  # federal v4.1.8 — chat shifts to 380px right rail
+    "dashboard",
+    slot="center",
+    title="Billing",
+    icon="Wallet",
+    center_overlay=True,  # federal v4.1.8 - chat shifts to 380px right rail
     refresh="on_event:billing.deduct,billing.credit",
 )
 async def billing_dashboard(
     ctx,
-    section: str = "account",
+    section: str = "topup",
     tab: str = "overview",
-    period: str = "7d",
+    period: str = "30d",
+    preset_tokens: str = "",
+    provider: str = "",
+    category: str = "",
+    filter_category: str = "",
     filter_app: str = "",
+    filter_op: str = "",
     filter_type: str = "",
+    turn_id: str = "",
+    cursor: str = "",
+    entry_id: str = "",
     offset: int = 0,
     view: str = "",
     event_id: str = "",
     app_id: str = "",
     **kwargs,
 ):
-    """Center panel: clean 2-column Overview, dedicated Invoices tab, and Detailed Analytics."""
+    """Center panel router for the unified Billing experience."""
     uid = _user_id(ctx)
+    eff_category = _clean_row_key(filter_category) or _clean_row_key(category)
+    eff_app = _clean_row_key(filter_app)
+    eff_turn = _clean_row_key(turn_id)
 
-    # DataTable on_row_click passes clicked row as nested dict in kwargs.
+    # DataTable on_row_click passes the clicked row dict inside kwargs["row"].
     row_data = kwargs.get("row")
     if isinstance(row_data, dict):
-        if not event_id:
-            event_id = str(row_data.get("event_id", ""))
-        if not app_id:
-            app_id = str(row_data.get("app_id", ""))
+        if not entry_id and row_data.get("entry_id"):
+            entry_id = _clean_row_key(row_data.get("entry_id"))
+        if not event_id and row_data.get("event_id"):
+            event_id = _clean_row_key(row_data.get("event_id"))
+        if not app_id and row_data.get("app_id"):
+            app_id = _clean_row_key(row_data.get("app_id"))
+        if not eff_category:
+            eff_category = (
+                _clean_row_key(row_data.get("filter_category"))
+                or _clean_row_key(row_data.get("category_key"))
+            )
+        if not eff_app:
+            eff_app = (
+                _clean_row_key(row_data.get("filter_app"))
+                or _clean_row_key(row_data.get("app_key"))
+            )
+        if not eff_turn:
+            eff_turn = (
+                _clean_row_key(row_data.get("turn_id"))
+                or _clean_row_key(row_data.get("turn_key"))
+            )
 
     try:
-        # Normalize section name: "account" and "overview" are equivalent
-        current_section = "account" if section in ("account", "overview", "") else section
+        current_section = _SECTION_ALIASES.get((section or "").strip().lower(), "topup")
+        eff_op = _clean_row_key(filter_op) or (
+            _clean_row_key(filter_type) if current_section == "ledger" or tab == "transactions" else ""
+        )
 
-        # ── Top Navigation Bar ──
-        section_bar = ui.Stack(direction="h", gap=1, children=[
-            ui.Button(
-                "Overview & Plan", icon="LayoutDashboard", size="sm",
-                variant="primary" if current_section == "account" else "ghost",
-                on_click=ui.Call(
-                    "__panel__dashboard", section="account", tab="overview",
-                    period=period, view="", event_id="", app_id="",
-                    filter_app="", filter_type="", offset=0,
-                ),
-            ),
-            ui.Button(
-                "Invoices & Receipts", icon="Receipt", size="sm",
-                variant="primary" if current_section == "invoices" else "ghost",
-                on_click=ui.Call(
-                    "__panel__dashboard", section="invoices", tab="overview",
-                    period=period, view="", event_id="", app_id="",
-                    filter_app="", filter_type="", offset=0,
-                ),
-            ),
-            ui.Button(
-                "Detailed Analytics", icon="TrendingUp", size="sm",
-                variant="primary" if current_section == "analytics" else "ghost",
-                on_click=ui.Call(
-                    "__panel__dashboard", section="analytics", tab="overview",
-                    period=period, view="", event_id="", app_id="",
-                    filter_app="", filter_type="", offset=0,
-                ),
-            ),
-        ], sticky=True)
+        # ── Section 1: Main Page - Buy Credits (default) ──
+        if current_section == "topup":
+            return await build_topup_home(
+                ctx,
+                preset_tokens=preset_tokens,
+                provider=provider,
+                period=period,
+            )
 
-        # ── Section 1: Overview & Plan (Focused 2-Column Grid) ──
-        if current_section == "account":
+        # ── Section 2: Unified Analytics & Breakdown ──
+        if current_section == "analytics":
+            if view == "account":
+                return await _build_account_summary(ctx, period)
+            if view == "extension" and app_id:
+                return await build_ledger_section(
+                    ctx,
+                    period=period,
+                    filter_app=app_id,
+                )
+            if view == "transaction" and event_id:
+                tz = await get_user_timezone(ctx)
+                return await _build_transaction_detail(event_id, period, tz=tz)
+            if tab == "transactions":
+                return await build_ledger_section(
+                    ctx,
+                    period=period,
+                    filter_category=eff_category,
+                    filter_app=eff_app,
+                    filter_op=eff_op,
+                    turn_id=eff_turn,
+                    cursor=cursor,
+                )
+            return await build_analytics_section(
+                ctx,
+                tab=tab,
+                period=period,
+                cut=filter_type or "day",
+            )
+
+        # ── Section 3: Canonical Ledger & Activity Log ──
+        if current_section == "ledger":
+            tz = await get_user_timezone(ctx)
+            if view in ("entry", "ledger_entry") and entry_id:
+                return await build_ledger_entry_detail(
+                    ctx,
+                    entry_id,
+                    period=period,
+                    filter_category=eff_category,
+                    filter_app=eff_app,
+                    filter_op=eff_op,
+                    turn_id=eff_turn,
+                    cursor=cursor,
+                    tz=tz,
+                )
+            if view == "transaction" and event_id:
+                return await _build_transaction_detail(event_id, period, tz=tz)
+            return await build_ledger_section(
+                ctx,
+                period=period,
+                filter_category=eff_category,
+                filter_app=eff_app,
+                filter_op=eff_op,
+                turn_id=eff_turn,
+                cursor=cursor,
+            )
+
+        # ── Section 4: Plan & Subscription Management ──
+        if current_section == "plan":
             sub_sections = await pa.build_subscription_section(ctx)
-            token_sections = await pa.build_tokens_section(ctx)
-
-            # Clean 2-column view: Plan & Access (Col 1) + Credits & Gas (Col 2)
-            grid = ui.Grid(columns=2, gap=3, children=[*sub_sections, *token_sections])
-
             return ui.Stack(
                 direction="v",
                 gap=3,
-                children=[grid],
-                className="p-3 max-w-5xl mx-auto"
+                children=[*sub_sections],
+                className="p-3 max-w-4xl mx-auto",
             )
 
-        # ── Section 2: Payment Methods Dedicated View ──
+        # ── Section 5: Payment Methods & Modular Providers ──
         if current_section == "payment_methods":
+            providers_card = await build_providers_overview_card(ctx)
             pm_sections = await pa.build_payment_methods_section(ctx)
             return ui.Stack(
                 direction="v",
                 gap=3,
-                children=[*pm_sections],
-                className="p-3 max-w-4xl mx-auto"
+                children=[providers_card, *pm_sections],
+                className="p-3 max-w-4xl mx-auto",
             )
 
-        # ── Section 3: Invoices & Receipts Dedicated View ──
+        # ── Section 6: Invoices & Receipts ──
         if current_section == "invoices":
             hist_sections = await pa.build_history_section(ctx)
             return ui.Stack(
                 direction="v",
                 gap=3,
                 children=[*hist_sections],
-                className="p-3 max-w-4xl mx-auto"
+                className="p-3 max-w-4xl mx-auto",
             )
 
-        # ── Section 4: Billing Profile Dedicated View ──
+        # ── Section 7: Billing Profile ──
         if current_section == "profile":
             prof_sections = await pa.build_profile_section(ctx)
             return ui.Stack(
                 direction="v",
                 gap=3,
                 children=[*prof_sections],
-                className="p-3 max-w-4xl mx-auto"
+                className="p-3 max-w-4xl mx-auto",
             )
 
-        # ── Section 3: Detailed Analytics Tab ──
-        tz = await get_user_timezone(ctx)
-
-        if view == "transaction" and event_id:
-            return await _build_transaction_detail(event_id, period, tz=tz)
-        if view == "extension" and app_id:
-            return await _build_extension_stats(uid, app_id, period)
-        if view == "account":
-            return await _build_account_summary(ctx, period)
-
-        # Analytics Sub-tabs
-        tab_buttons = []
-        for tid, label, icon in [
-            ("overview", "Usage Overview", "TrendingUp"),
-            ("transactions", "Activity Log", "ArrowRightLeft"),
-            ("llm_costs", "LLM Costs", "Cpu"),
-            ("pricing", "Pricing Table", "Tag"),
-        ]:
-            tab_buttons.append(ui.Button(
-                label, icon=icon, size="sm",
-                variant="primary" if tab == tid else "ghost",
-                on_click=ui.Call(
-                    "__panel__dashboard",
-                    section="analytics", tab=tid, period=period,
-                    view="", event_id="", app_id="",
-                    filter_app="", filter_type="", offset=0,
-                ),
-            ))
-
-        tab_bar = ui.Stack(direction="h", gap=1, children=tab_buttons, sticky=True)
-
-        if tab == "transactions":
-            content = await _build_transactions(
-                uid, period, filter_app, filter_type, offset, tz=tz,
-            )
-        elif tab == "llm_costs":
-            content = await _build_llm_costs(uid, period, cut=filter_type or "day")
-        elif tab == "pricing":
-            content = await _build_pricing()
-        else:
-            content = await _build_overview(uid, period)
-
-        return ui.Stack(
-            children=[tab_bar, content],
-            gap=2,
-            className="p-3 max-w-5xl mx-auto"
-        )
+        return await build_topup_home(ctx, preset_tokens=preset_tokens, provider=provider, period=period)
 
     except Exception as e:
-        log.error("Dashboard error section=%s tab=%s view=%s: %s", section, tab, view, e)
-        return ui.Alert(title="Error", message=str(e), type="error")
+        log.error("Dashboard error uid=%s section=%s tab=%s view=%s: %s", uid, section, tab, view, e)
+        return ui.Alert(title="Billing error", message=str(e), type="error")
