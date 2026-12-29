@@ -37,9 +37,24 @@ def split_line(t: dict) -> str:
 
 
 def rows_of(usage: dict | None, cut: str) -> list[dict]:
-    """PURE. One plain-string row per key (DataTable cells are strings); a service task is marked."""
+    """PURE. One plain-string row per key (DataTable cells are strings); system models are shown as Imperal AI."""
     out = []
     items = (usage or {}).get("items") or []
+    if cut == "model":
+        grouped: dict[str, dict[str, int]] = {}
+        order: list[str] = []
+        for it in items:
+            raw_key = it.get("key") or "(none)"
+            display_key = raw_key if it.get("byollm") else "Imperal AI"
+            if display_key not in grouped:
+                grouped[display_key] = {
+                    "calls": 0, "fresh_in": 0, "cache_read": 0, "cache_write": 0, "out": 0, "credits": 0,
+                }
+                order.append(display_key)
+            acc = grouped[display_key]
+            for f in acc:
+                acc[f] += int(it.get(f) or 0)
+        items = [{"key": k, **grouped[k]} for k in order]
     if cut != "day":
         items = sorted(items, key=lambda i: -int(i.get("credits") or 0))
     for it in items:

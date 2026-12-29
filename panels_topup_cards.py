@@ -139,6 +139,8 @@ def build_buy_credits_card(
     selected_provider_id: str,
     cards: list[Any],
     period: str,
+    *,
+    amount_error: str | None = None,
 ) -> Any:
     """Dead-simple 3-step token purchase card: Amount -> Payment Method -> Pay."""
     provider = catalog.get_provider(selected_provider_id)
@@ -165,6 +167,18 @@ def build_buy_credits_card(
     ]
     children.append(ui.Text("1. Choose how many credits to add", variant="body"))
     children.append(ui.Stack(direction="h", gap=1, wrap=True, children=preset_buttons))
+    children.append(ui.Text(
+        f"Or enter custom amount ({fmt_usd(catalog.custom_min_cents)} - {fmt_usd(catalog.custom_max_cents)}, e.g. $150 or 150000):",
+        variant="caption",
+    ))
+    children.append(ui.Input(
+        param_name="preset_tokens",
+        placeholder="Type $ amount (e.g. $150) or credits (e.g. 150000) and press Enter",
+        value="",
+        on_submit=ui.Call("__panel__dashboard", section="topup", period=period, provider=active_provider_id),
+    ))
+    if amount_error:
+        children.append(ui.Alert(title="Check custom amount", message=amount_error, type="warning"))
 
     children.append(ui.Divider())
     children.append(ui.Text("2. Choose payment method", variant="body"))
@@ -219,19 +233,17 @@ def build_buy_credits_card(
     form_fields: list[Any] = [
         ui.Text("Credit pack", variant="caption"),
         ui.Select(param_name="tokens", placeholder="Select credit pack", value=str(selected_tokens), options=select_options),
-        ui.Text(f"Or enter exact credit amount (optional - rate {rate_str})", variant="caption"),
+        ui.Text(f"Or enter custom $ / credits (optional - rate {rate_str})", variant="caption"),
         ui.Input(
             param_name="custom_tokens",
-            placeholder=f"e.g. 15000 (min {catalog.min_tokens:,}, max {catalog.max_tokens:,})",
+            placeholder=f"e.g. $150 or 150000 (min {catalog.min_tokens:,}, max {catalog.max_tokens:,})",
             value="",
         ),
     ]
     if catalog.providers:
         form_fields.append(ui.Text("Payment provider", variant="caption"))
         form_fields.append(ui.Select(
-            param_name="provider",
-            placeholder="Select payment provider",
-            value=active_provider_id,
+            param_name="provider", placeholder="Select payment provider", value=active_provider_id,
             options=[
                 {"value": p.id, "label": p.label + (" (Default)" if p.id == catalog.default_provider_id else "")}
                 for p in catalog.providers
@@ -249,10 +261,7 @@ def build_buy_credits_card(
             on_click=ui.Call("__panel__dashboard", section="payment_methods", period=period),
         )
         children.append(ui.Stack(direction="h", gap=2, wrap=True, children=[primary_modal_btn, manage_btn]))
-        children.append(ui.Text(
-            "Want a custom credit amount? Open the checkout dialog above or type an amount once a card is saved.",
-            variant="caption",
-        ))
+        children.append(ui.Text("Pick any preset or enter a custom $ / credit amount above, then click Pay.", variant="caption"))
     else:
         submit_label = (
             f"Pay {price_str} - Get {fmt_credits(selected_tokens)} credits"

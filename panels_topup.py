@@ -29,19 +29,29 @@ from panels_topup_cards import (
 log = logging.getLogger("ext.billing.panels_topup")
 
 
-def _parse_preset_tokens(raw: Any, catalog: pp.TopUpCatalog) -> int:
-    try:
-        val = int(str(raw).strip())
-        if val > 0:
-            return val
-    except (TypeError, ValueError):
-        pass
+def _default_preset_tokens(catalog: pp.TopUpCatalog) -> int:
     if catalog.tiers:
         for preferred in (20_000, 10_000):
             if any(t.tokens == preferred for t in catalog.tiers):
                 return preferred
         return catalog.tiers[min(1, len(catalog.tiers) - 1)].tokens
     return 10_000
+
+
+def _parse_preset_tokens(raw: Any, catalog: pp.TopUpCatalog) -> tuple[int, str | None]:
+    """Parse preset button value or user-typed custom amount (USD or credits)."""
+    default_tok = _default_preset_tokens(catalog)
+    parsed, err = ad.parse_credit_amount(raw, catalog.token_rate)
+    if err:
+        return default_tok, err
+    if parsed is None:
+        return default_tok, None
+    if parsed < catalog.min_tokens or parsed > catalog.max_tokens:
+        return default_tok, (
+            f"Amount must be between {catalog.min_tokens:,} ({_fmt_usd(catalog.custom_min_cents)}) "
+            f"and {catalog.max_tokens:,} ({_fmt_usd(catalog.custom_max_cents)}) credits."
+        )
+    return parsed, None
 
 
 async def _load_balance_and_spend(ctx) -> dict[str, Any]:
@@ -110,11 +120,13 @@ async def build_topup_home(
         log.warning("list_payment_methods failed on topup home: %s", exc)
         cards = []
 
-    selected_tokens = _parse_preset_tokens(preset_tokens, catalog)
+    selected_tokens, amount_error = _parse_preset_tokens(preset_tokens, catalog)
     selected_provider_id = (provider or "").strip().lower() or catalog.default_provider_id
 
     hero_card = build_balance_hero(state, period)
-    buy_card = build_buy_credits_card(catalog, selected_tokens, selected_provider_id, cards, period)
+    buy_card = build_buy_credits_card(
+        catalog, selected_tokens, selected_provider_id, cards, period, amount_error=amount_error,
+    )
     auto_card = await build_auto_topup_card(ctx, catalog)
 
     return ui.Stack(
@@ -182,7 +194,7 @@ async def build_auto_topup_card(ctx, catalog: pp.TopUpCatalog) -> Any:
 
     recharge_options = [
         {"value": str(n), "label": f"{n:,} credits ({_fmt_usd(catalog.cents_for_tokens(n))})"}
-        for n in sorted({20_000, 50_000, 100_000, recharge})
+        for n in sorted({20_000, 50_000, 100_000, 250_000, recharge})
     ]
     threshold_options = [
         {"value": str(p), "label": f"When balance drops below {p}%"}

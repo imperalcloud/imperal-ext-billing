@@ -72,7 +72,7 @@ def humanize_app(app_id: str | None) -> str:
     if not app_id or app_id == "-":
         return "-"
     specials = {
-        "__llm__": "AI Models",
+        "__llm__": "Imperal AI",
         "__coding__": "Coding Agent",
         "__system__": "Imperal Core",
         "__mcp__": "MCP Frames",
@@ -82,10 +82,20 @@ def humanize_app(app_id: str | None) -> str:
     return app_id.replace("imperal-ext-", "").replace("-", " ").replace("_", " ").title()
 
 
+def display_model_name(model: Any, *, byollm: bool = False) -> str:
+    """Mask platform/system model identifiers as 'Imperal AI'; preserve user BYOLLM models."""
+    if byollm:
+        raw = str(model or "").strip()
+        return raw if raw and raw != "-" else "Custom Model (BYOLLM)"
+    return "Imperal AI"
+
+
 def describe_entry(item: dict[str, Any]) -> str:
-    """Plain-language summary of one canonical ledger entry."""
+    """Plain-language summary of one canonical ledger entry (never leaks system model IDs)."""
     desc = (item.get("description") or "").strip()
     label = (item.get("label") or "").strip()
+    category = str(item.get("category") or "").strip().lower()
+    is_model_row = category.startswith("model") or category.startswith("refunds/model") or item.get("app_id") == "__llm__"
     app = humanize_app(item.get("app_id"))
     tool = (item.get("tool_name") or "").strip()
     if tool:
@@ -94,6 +104,13 @@ def describe_entry(item: dict[str, Any]) -> str:
                 tool = tool[len(prefix):]
                 break
         tool = tool.replace("_", " ").replace("-", " ").title()
+
+    if is_model_row and not item.get("byollm"):
+        if desc and desc.lower() not in (label.lower(), "action", "llm"):
+            return desc
+        if label:
+            return label
+        return "Imperal AI"
 
     if desc and desc.lower() not in (label.lower(), "action", "llm"):
         return desc

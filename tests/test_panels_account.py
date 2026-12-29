@@ -166,7 +166,7 @@ async def test_tokens_section_buy_tokens_is_reliable_preset_select():
     assert "Select" in _types(nodes)
     assert "'param_name': 'tokens'" in flat        # the buy form binds to tokens
     assert "$1 per 1,000 credits" in flat
-    assert "10,000 credits — $10" in flat          # a preset label rendered
+    assert "10,000 credits - $10" in flat          # a preset label rendered
     assert "Input" not in _types(nodes)            # no free-form Input in the tokens card
 
 

@@ -10,18 +10,6 @@ import account_data as ad
 
 log = logging.getLogger("ext.billing.panels_account")
 
-# Self-service plan changes are restricted to Pro and Business. Free is reached
-# only by cancelling (period-end revert), and Enterprise is contract-only — so
-# neither appears in the plan-change dropdown. Keep this in sync with the
-# name-based guard in handlers_money._change_plan.
-_SELF_SERVICE_PLANS = ("pro", "business")
-
-# Priced, self-serve renewable plans (chargeable on a saved card). Used ONLY to
-# decide the "Expired" badge — a contract plan (enterprise, price 0) or free is
-# never flagged Expired on a stale date. The Renew BUTTON itself is shown for any
-# active paid plan; the gateway returns "managed by contract" for a price-0 renew.
-_RENEWABLE_PLANS = ("starter", "pro", "business")
-
 # Plans with no paid subscription to cancel.
 _FREE_LIKE = ("free", "unknown")
 
@@ -29,7 +17,7 @@ _FREE_LIKE = ("free", "unknown")
 def _confirm(action, message: str):
     """Attach a confirmation prompt to a ui.Call so the panel asks BEFORE firing
     it (no accidental charges/changes). The panel frontend honours a top-level
-    `confirm` on any action — the same field DList already uses. Works because
+    `confirm` on any action - the same field DList already uses. Works because
     UIAction.to_dict() spreads its params to the action's top level, so adding it
     to `params` surfaces it as `action.confirm` with NO SDK change needed."""
     action.params["confirm"] = message
@@ -37,7 +25,7 @@ def _confirm(action, message: str):
 
 
 def _is_expired(expires_at) -> bool:
-    """True if the ISO `expires_at` is in the past. Parse errors → not expired."""
+    """True if the ISO `expires_at` is in the past. Parse errors -> not expired."""
     if not expires_at:
         return False
     try:
@@ -49,6 +37,14 @@ def _is_expired(expires_at) -> bool:
         return False
 
 
+def _format_plan_price(price) -> str:
+    try:
+        val = float(price or 0)
+        return f"${int(val)}" if val.is_integer() else f"${val:,.2f}"
+    except (TypeError, ValueError):
+        return f"${price}"
+
+
 async def build_subscription_section(ctx, catalog=None):
     sub = await ctx.billing.get_subscription()
     if ad.subscription_unavailable(sub):
@@ -56,38 +52,45 @@ async def build_subscription_section(ctx, catalog=None):
     plan_l = (sub.plan or "").lower()
     pending_cancel = bool(getattr(sub, "cancel_at_period_end", False))
     is_paid = plan_l not in _FREE_LIKE
-    renewable = plan_l in _RENEWABLE_PLANS
+    cat = catalog if catalog is not None else await ad.fetch_plan_catalog(ctx)
+    current_plan_row = next((p for p in cat if (p.get("name") or "").lower() == plan_l), None)
+    plan_label = ad.plan_display_name(current_plan_row or sub.plan)
+    # A plan is renewable on a saved card if the gateway catalog marks it as a
+    # public priced plan (or card_required is True when catalog is unavailable).
+    if current_plan_row is not None:
+        renewable = ad.is_self_service_plan(current_plan_row)
+    else:
+        renewable = bool(getattr(sub, "card_required", False)) or (is_paid and plan_l != "enterprise")
     # Only a self-serve, priced plan can "lapse" in the panel: it's renewable by
     # charging a saved card. A contract plan (enterprise, price 0) keeps its DB
-    # status — its renewal happens off self-serve — so it never shows Expired/Renew.
+    # status - its renewal happens off self-serve - so it never shows Expired/Renew.
     lapsed = renewable and _is_expired(sub.expires_at)
     status_badge = (ui.Badge("Expired", color="red") if lapsed
                     else ui.Badge(sub.status, color="green" if sub.status == "active" else "yellow"))
     # When lapsed the Status line must agree with the (red) badge, not the raw "active".
     status_value = "Expired" if lapsed else sub.status
-    # HOW this subscription settles — stated by the gateway, never guessed here
-    # (2026-08-13, contract: auth-gw app/billing/billing_mode.py). A contract or
+    # HOW this subscription settles - stated by the gateway, never guessed here
+    # (contract: auth-gw app/billing/billing_mode.py). A contract or
     # comped seat must never be shown card-shaped copy: it is not on a card.
     mode = (getattr(sub, "billing_mode", "card") or "card").lower()
     off_stripe = mode in ("manual", "free")
     kv = [
-        {"key": "Plan", "value": sub.plan.title()},
+        {"key": "Plan", "value": plan_label},
         {"key": "Status", "value": status_value},
     ]
     if mode == "manual":
         kv.append({"key": "Billing", "value": "By invoice / agreement (no card needed)"})
     elif mode == "free":
-        kv.append({"key": "Billing", "value": "Included — nothing to pay"})
+        kv.append({"key": "Billing", "value": "Included - nothing to pay"})
     # "Renews" is a card promise. For an off-Stripe seat the date is a period
-    # end the owner controls, and a blank date genuinely means "no end date" —
-    # saying "—" there would read as broken rather than as unlimited.
+    # end the owner controls, and a blank date genuinely means "no end date".
     if off_stripe:
         kv.append({"key": "Period ends", "value": sub.expires_at or "No end date"})
     else:
-        kv.append({"key": "Renews", "value": sub.expires_at or "—"})
+        kv.append({"key": "Renews", "value": sub.expires_at or "-"})
     children = [
         ui.Stack(direction="h", gap=1, children=[
-            ui.Badge(sub.plan.title(), color="blue"),
+            ui.Badge(plan_label, color="blue"),
             status_badge,
         ]),
         ui.KeyValue(items=kv),
@@ -98,83 +101,66 @@ async def build_subscription_section(ctx, catalog=None):
             type="info",
             title=("Billed by agreement" if mode == "manual" else "Complimentary access"),
             message=(
-                (f"{note} — no card is required on this account."
+                (f"{note} - no card is required on this account."
                  if note else
-                 "This account is settled directly with us, not by card — "
+                 "This account is settled directly with us, not by card - "
                  "there is nothing to add here.")
                 if mode == "manual" else
-                (f"{note} — no payment is required on this account."
+                (f"{note} - no payment is required on this account."
                  if note else
-                 "Your access is on the house — no card, no charges.")
+                 "Your access is on the house - no card, no charges.")
             )))
-    # Scheduled-cancellation banner — surfaces the effective date and a Resume action.
+    # Scheduled-cancellation banner - surfaces the effective date and a Resume action.
     if pending_cancel:
         children.append(ui.Alert(
             type="warning", title="Cancellation scheduled",
-            message=f"Your {sub.plan} plan is set to cancel on {sub.expires_at}. Resume to keep it."))
+            message=f"Your {plan_label} plan is set to cancel on {sub.expires_at}. Resume to keep it."))
     # Plan controls split by WHO the user is (mirrors the gateway's change-plan
-    # contract — a first subscription MUST go through checkout, change-plan 409s):
+    # contract - a first subscription MUST go through checkout, change-plan 409s):
     #   * free/unknown (no paid sub)  -> Subscribe buttons emitting `__checkout__`
-    #     (the panel shell intercepts it and opens the native Stripe checkout
-    #     modal — card capture happens in the browser, never here);
-    #   * everyone else (paid/contract) -> the change-plan dropdown, unchanged
-    #     (the gateway charges a prorated upgrade / schedules a downgrade;
-    #     enterprise keeps all three controls per Valentin 2026-06-16).
-    cat = catalog if catalog is not None else await ad.fetch_plan_catalog(ctx)
+    #   * everyone else (paid/contract) -> the change-plan dropdown from live catalog
     if not is_paid and not pending_cancel:
-        # First subscription: one button per self-service plan. ui.Call params
-        # spread to the action's top level, so the shell reads plan/period
-        # directly. No confirm layer — the checkout modal itself shows the
-        # price and takes the card; nothing is charged by this click alone.
         _subscribable = sorted(
-            (p for p in cat if (p.get("name") or "").lower() in _SELF_SERVICE_PLANS),
-            key=lambda p: p.get("price") or 0,
+            (p for p in cat if ad.is_self_service_plan(p)),
+            key=lambda p: (int(p.get("sort_order") or 0), float(p.get("price") or 0)),
         )
         sub_btns = [
             ui.Button(
-                f"Subscribe to {(p.get('name') or '').title()} — ${p.get('price')}/mo",
+                f"Subscribe to {ad.plan_display_name(p)} - {_format_plan_price(p.get('price'))}/mo",
                 icon="Zap", variant="primary", size="sm",
                 on_click=ui.Call("__checkout__", plan=(p.get("name") or "").lower(),
                                  period="monthly"))
             for p in _subscribable
         ]
         if sub_btns:
-            children.append(ui.Text("Pick a plan — checkout takes one card step:"))
+            children.append(ui.Text("Pick a plan - checkout takes one quick payment step:"))
             children.append(ui.Stack(direction="h", gap=1, children=sub_btns))
     else:
         selectable = sorted(
             (p for p in cat
-             if (p.get("name") or "").lower() in _SELF_SERVICE_PLANS
-             and (p.get("name") or "").lower() != (sub.plan or "").lower()),
-            key=lambda p: p.get("price") or 0,
+             if ad.is_self_service_plan(p)
+             and (p.get("name") or "").lower() != plan_l),
+            key=lambda p: (int(p.get("sort_order") or 0), float(p.get("price") or 0)),
         )
         plan_options = [
             {"value": p.get("id") or p.get("name"),
-             "label": f"{(p.get('name') or '').title()} — ${p.get('price')}/mo"}
+             "label": f"{ad.plan_display_name(p)} - {_format_plan_price(p.get('price'))}/mo"}
             for p in selectable
         ]
-        # Plan-change stays available whether the plan is active or lapsed — only a
+        # Plan-change stays available whether the plan is active or lapsed - only a
         # pending cancellation hides it (Resume is the one action that makes sense there).
         if plan_options and not pending_cancel:
-            # Preselect the first option (value=) so plan_id is ALWAYS submitted — an
-            # unpicked dropdown otherwise submits nothing → "plan_id Field required" 500.
             _change_form = ui.Form(
                 children=[ui.Select(param_name="plan_id", value=plan_options[0]["value"],
-                                    placeholder="Change plan…", options=plan_options)],
+                                    placeholder="Change plan...", options=plan_options)],
                 action="change_plan", submit_label="Change plan")
-            # Confirm before changing plan (DForm asks first — see frontend confirm prop).
             _change_form.props["confirm"] = ("Change your plan? An upgrade is charged now (prorated); "
                                              "a downgrade applies at the end of the current period.")
             children.append(_change_form)
-    # Active paid plan → ALWAYS the three management actions together (Valentin,
-    # 2026-06-16): Change plan (the dropdown above) + Cancel plan + Renew plan.
-    # Each confirm-gates automatically (write/destructive). The gateway returns a
-    # clean message for the no-op cases so a button never lies or crashes: Renew on
-    # a still-active sub → "nothing to renew"; Renew on a contract plan (enterprise,
-    # price 0) → "managed by contract — contact us to renew".
+    # Active paid plan -> ALWAYS the three management actions together:
+    # Change plan (the dropdown above) + Cancel plan + Renew plan.
     btns = []
     if pending_cancel:
-        # A cancellation is already scheduled — the actionable button is Resume (undo).
         btns.append(ui.Button("Resume subscription", icon="RotateCcw", variant="primary", size="sm",
                               on_click=_confirm(ui.Call("resume_subscription"),
                                                 "Resume your subscription and keep this plan?")))
@@ -187,27 +173,25 @@ async def build_subscription_section(ctx, catalog=None):
                                                 "Renew now? Your saved payment method will be charged for a fresh period.")))
     if btns:
         if is_paid and not pending_cancel:
-            children.append(ui.Text("You can cancel your subscription at any time without penalty — it remains fully active until the end of the current billing cycle."))
+            children.append(ui.Text("You can cancel your subscription at any time without penalty - it remains fully active until the end of the current billing cycle."))
         children.append(ui.Stack(direction="h", gap=1, children=btns))
-    # Web 3.0 ultra-clear breakdown of Plan vs On-demand Credits
     info_badges = ui.Stack(direction="h", gap=1, children=[
-        ui.Badge("OS Access Pass", color="blue"),
+        ui.Badge("AI Memory Vault", color="blue"),
         ui.Badge("Auto Credit Refill on Renew", color="purple"),
         ui.Badge("Zero-lockin", color="gray"),
     ])
-    
+
     plan_explainer = ui.Text(
-        "⚡ Plan = subscription for Cloud OS & panel access. "
-        "Each renewal reloads your full monthly credit allowance. "
-        "Need more power? Top up on-demand credits anytime without upgrading."
+        "Plan = AI Memory Vault storage + monthly credit allowance auto-refilled on renewal. "
+        "Need more credits? Top up on-demand credits anytime without changing your plan."
     )
-    
+
     children.insert(1, info_badges)
     children.insert(2, plan_explainer)
 
     return [ui.Card(
         title="Plan & access",
-        subtitle="Cloud OS access tier · Monthly credit allowance auto-refilled on renewal",
+        subtitle="AI Memory Vault tier - Monthly credit allowance auto-refilled on renewal",
         content=ui.Stack(direction="v", gap=2, children=children))]
 
 

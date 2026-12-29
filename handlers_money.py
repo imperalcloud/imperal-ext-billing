@@ -16,31 +16,40 @@ from models_account import (
 
 log = logging.getLogger("ext.billing.money")
 
-# Self-service plan changes are limited to Pro and Business. Free is reached only
-# by cancelling (the plan reverts at period-end); Enterprise is contract-only.
-# Mirrors the dropdown filter in panels_account._SELF_SERVICE_PLANS.
-_SELF_SERVICE_PLANS = ("pro", "business")
+# Public priced plans from the gateway catalog are self-service; Free (cancel) and Enterprise (contract) are not.
+_FALLBACK_SELF_SERVICE_SLUGS = frozenset({"vault_1gb", "vault_5gb", "vault_10gb", "pro", "business"})
 
 
-def _blocked_plan_error(plan_id: str):
+def _blocked_plan_error(plan_id: str, catalog: list[dict] | None = None):
     """Return ActionResult.error if plan_id is a non-self-service named plan; else None."""
     key = (plan_id or "").strip().lower()
-    if not key or "-" in key or key in _SELF_SERVICE_PLANS:
+    if not key:
         return None
     if key == "free":
         return ActionResult.error(
             "Downgrading to the Free plan isn't available here. To stop paying, "
-            "cancel your plan - it stays active until the end of the period, then "
-            "reverts to Free automatically.")
+            "cancel your plan - it stays active until the end of the period, then reverts to Free automatically.")
     if key == "enterprise":
-        return ActionResult.error(
-            "Enterprise is by agreement only - contact us and we'll set it up for you.")
-    return ActionResult.error(
-        f"Only Pro and Business can be switched to here - '{plan_id}' isn't a self-service plan.")
+        return ActionResult.error("Enterprise is by agreement only - contact us and we'll set it up for you.")
+    if catalog:
+        import account_data as ad
+        lookup_key = "vault_1gb" if key == "pro" else key
+        match = next((p for p in catalog if (p.get("name") or "").strip().lower() in (key, lookup_key)
+                      or str(p.get("id") or "").strip().lower() == key), None)
+        if match is not None and not ad.is_self_service_plan(match):
+            return ActionResult.error(f"'{plan_id}' isn't a self-service plan - choose one of the public paid Vault plans.")
+        if match is None and "-" not in key:
+            allowed = ", ".join(ad.plan_display_name(p) for p in catalog if ad.is_self_service_plan(p))
+            if allowed:
+                return ActionResult.error(f"'{plan_id}' isn't a self-service plan - available plans: {allowed}.")
+        return None
+    if "-" not in key and key not in _FALLBACK_SELF_SERVICE_SLUGS:
+        return ActionResult.error(f"'{plan_id}' isn't a self-service plan - choose vault_1gb, vault_5gb, or vault_10gb.")
+    return None
 
 
 class ChangePlanParams(BaseModel):
-    plan_id: str = Field(description="Target plan id (e.g. 'pro', 'business').")
+    plan_id: str = Field(description="Target plan slug or id (e.g. 'vault_1gb', 'vault_5gb', 'vault_10gb').")
     period: str = Field(default="monthly", description="Billing period: 'monthly' (default).")
 
 
@@ -62,7 +71,9 @@ def _detail(e: httpx.HTTPStatusError) -> str:
 
 
 async def _change_plan(ctx, plan_id: str, period: str) -> ActionResult:
-    blocked = _blocked_plan_error(plan_id)
+    import account_data as ad
+    catalog = await ad.fetch_plan_catalog(ctx) if getattr(getattr(ctx, "billing", None), "_gateway_url", "") else None
+    blocked = _blocked_plan_error(plan_id, catalog=catalog)
     if blocked is not None:
         return blocked
     try:
@@ -91,57 +102,39 @@ async def _change_plan(ctx, plan_id: str, period: str) -> ActionResult:
 
 
 @chat.function(
-    "change_plan",
-    action_type="write",
-    effects=["update:subscription"],
-    event="billing.plan_changed",
-    data_model=ChangePlanOutcome,
-    description=("Change the user's subscription to a different plan. Only Pro and Business "
-                 "are self-service (Free is reached by cancelling; Enterprise is by contract). "
-                 "The system charges a prorated upgrade immediately or schedules a downgrade "
-                 "for period-end automatically. Confirmation gate fires first."),
+    "change_plan", action_type="write", effects=["update:subscription"],
+    event="billing.plan_changed", data_model=ChangePlanOutcome,
+    description=("Change the user's subscription to a different public paid Vault plan "
+                 "(Free is reached by cancelling; Enterprise is by contract). "
+                 "Prorated upgrades charge immediately; downgrades schedule for period-end. Confirmation gate fires first."),
 )
 async def fn_change_plan(ctx, params: ChangePlanParams) -> ActionResult:
     return await _change_plan(ctx, params.plan_id, params.period)
 
 
 @chat.function(
-    "upgrade_plan",
-    action_type="write",
-    effects=["update:subscription"],
-    event="billing.plan_changed",
-    data_model=ChangePlanOutcome,
-    description=("Upgrade the user's subscription to a higher plan (Pro or Business — "
-                 "Enterprise is by contract). The prorated difference is charged immediately "
-                 "to the saved default card. Confirmation gate fires automatically; the user "
-                 "must confirm first."),
+    "upgrade_plan", action_type="write", effects=["update:subscription"],
+    event="billing.plan_changed", data_model=ChangePlanOutcome,
+    description=("Upgrade the user's subscription to a higher public paid Vault plan (Enterprise is by contract). "
+                 "The prorated difference is charged immediately to the saved default card. Confirmation gate fires first."),
 )
 async def fn_upgrade_plan(ctx, params: ChangePlanParams) -> ActionResult:
     return await _change_plan(ctx, params.plan_id, params.period)
 
 
 @chat.function(
-    "downgrade_plan",
-    action_type="write",
-    effects=["update:subscription"],
-    event="billing.plan_changed",
-    data_model=ChangePlanOutcome,
-    description=("Schedule a downgrade to a lower paid plan (Pro), effective at the end of "
-                 "the current period (no charge now; the user keeps what they paid for). To "
-                 "drop to Free, cancel the plan instead. Confirmation gate fires automatically; "
-                 "the user must confirm first."),
+    "downgrade_plan", action_type="write", effects=["update:subscription"],
+    event="billing.plan_changed", data_model=ChangePlanOutcome,
+    description=("Schedule a downgrade to a lower public paid Vault plan, effective at period-end (no charge now). "
+                 "To drop to Free, cancel the plan instead. Confirmation gate fires first."),
 )
 async def fn_downgrade_plan(ctx, params: ChangePlanParams) -> ActionResult:
     return await _change_plan(ctx, params.plan_id, params.period)
 
 
 @chat.function(
-    "remove_payment_method",
-    action_type="destructive",
-    effects=["delete:payment_method"],
-    id_projection="pm_id",
-    event="billing.payment_method_removed",
-    data_model=PaymentMethodRemoved,
+    "remove_payment_method", action_type="destructive", effects=["delete:payment_method"],
+    id_projection="pm_id", event="billing.payment_method_removed", data_model=PaymentMethodRemoved,
     description=("Remove a saved card. Blocked by the server if it is the only card "
                  "on an active paid plan. Confirmation gate fires automatically."),
 )
@@ -157,14 +150,9 @@ async def fn_remove_payment_method(ctx, params: PaymentMethodIdParams) -> Action
 
 
 @chat.function(
-    "set_default_payment_method",
-    action_type="write",
-    effects=["update:payment_method"],
-    id_projection="pm_id",
-    event="billing.default_card_changed",
-    data_model=PaymentMethodDefaultSet,
-    description=("Set a saved card as the default for renewals and charges. "
-                 "Confirmation gate fires automatically; the user must confirm first."),
+    "set_default_payment_method", action_type="write", effects=["update:payment_method"],
+    id_projection="pm_id", event="billing.default_card_changed", data_model=PaymentMethodDefaultSet,
+    description=("Set a saved card as the default for renewals and charges. Confirmation gate fires first."),
 )
 async def fn_set_default_payment_method(ctx, params: PaymentMethodIdParams) -> ActionResult:
     try:
@@ -177,20 +165,13 @@ async def fn_set_default_payment_method(ctx, params: PaymentMethodIdParams) -> A
                                 summary="Default card updated." if ok else "Default card not changed.")
 
 
-def _parse_requested_tokens(params) -> tuple[int | None, str | None]:
-    """Resolve effective token count from custom_tokens (priority) or preset tokens."""
+def _parse_requested_tokens(params, token_rate: int = 1000) -> tuple[int | None, str | None]:
+    """Resolve effective credit count from custom_tokens (USD or credits) or preset tokens."""
+    import account_data as ad
+
     raw_custom = str(getattr(params, "custom_tokens", "") or "").strip()
     if raw_custom:
-        cleaned = raw_custom.replace(",", "").replace("_", "").replace(" ", "")
-        if cleaned.lower().endswith("k") and cleaned[:-1].isdigit():
-            val = int(cleaned[:-1]) * 1000
-        elif cleaned.isdigit():
-            val = int(cleaned)
-        else:
-            return None, f"Invalid custom credit amount: '{raw_custom}'. Enter a positive whole number (e.g. 15000)."
-        if val <= 0:
-            return None, "Credit amount must be greater than zero."
-        return val, None
+        return ad.parse_credit_amount(raw_custom, token_rate)
     val = int(getattr(params, "tokens", 10000) or 10000)
     if val <= 0:
         return None, "Credit amount must be greater than zero."
@@ -205,7 +186,7 @@ def _parse_requested_tokens(params) -> tuple[int | None, str | None]:
     data_model=TokenPurchaseOutcome,
     description=(
         "Buy credits using the selected modular payment provider (or the platform default). "
-        "Supports preset or custom credit amounts. Charges saved card off-session when supported, "
+        "Supports preset or custom credit/$ amounts. Charges saved card off-session when supported, "
         "or returns a provider checkout/redirect link for redirect/invoice rails (PayPal, Cryptomus, etc.). "
         "Confirmation gate fires automatically; the user must confirm first."
     ),
@@ -216,15 +197,17 @@ async def fn_buy_tokens(ctx, params: BuyTokensParams) -> ActionResult:
     import payment_providers as pp
     from imperal_sdk import ui
 
-    tokens, err = _parse_requested_tokens(params)
-    if err or tokens is None:
-        return ActionResult.error(err or "Invalid credit amount.")
-
     req_provider = str(getattr(params, "provider", "") or "").strip().lower()
     has_live_gateway = bool(getattr(getattr(ctx, "billing", None), "_gateway_url", ""))
 
-    # Compute price from live gateway catalog when reachable; fall back to editorial rate.
+    # Load live gateway catalog first so custom USD input uses the authoritative token_rate.
     catalog = await pp.load_topup_catalog(ctx) if has_live_gateway else None
+    live_rate = catalog.token_rate if catalog is not None else ad.DEFAULT_CREDITS_PER_USD
+
+    tokens, err = _parse_requested_tokens(params, live_rate)
+    if err or tokens is None:
+        return ActionResult.error(err or "Invalid credit amount.")
+
     if catalog is not None:
         min_tok = catalog.min_tokens
         max_tok = catalog.max_tokens

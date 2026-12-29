@@ -36,7 +36,7 @@ def humanize_app(app_id: str) -> str:
     if not app_id or app_id == "-":
         return "Platform / System"
     mapping = {
-        "__llm__": "AI Models (LLM)",
+        "__llm__": "Imperal AI",
         "__coding__": "Coding Agent",
         "__system__": "Imperal Core",
         "__mcp__": "MCP / Code Frames",

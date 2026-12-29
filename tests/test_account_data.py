@@ -19,3 +19,19 @@ def test_read_billing_profile_from_attributes():
 
 def test_read_billing_profile_empty():
     assert ad.read_billing_profile(make_ctx(attributes={})) == {"company": "", "vat": "", "country": "", "name": ""}
+
+
+def test_parse_credit_amount_supports_usd_and_credits():
+    assert ad.parse_credit_amount("$100", 1000) == (100_000, None)
+    assert ad.parse_credit_amount("$250", 1000) == (250_000, None)
+    assert ad.parse_credit_amount("$12.50", 1000) == (12_500, None)
+    assert ad.parse_credit_amount("150 usd", 1000) == (150_000, None)
+    assert ad.parse_credit_amount("150k", 1000) == (150_000, None)
+    assert ad.parse_credit_amount("1.5M", 1000) == (1_500_000, None)
+    assert ad.parse_credit_amount("250,000 credits", 1000) == (250_000, None)
+    assert ad.parse_credit_amount("", 1000) == (None, None)
+    val, err = ad.parse_credit_amount("abc", 1000)
+    assert val is None and err is not None
+    val2, err2 = ad.parse_credit_amount("$0", 1000)
+    assert val2 is None and err2 is not None
+

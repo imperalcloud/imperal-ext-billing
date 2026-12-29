@@ -58,26 +58,29 @@ async def build_tokens_section(ctx):
             type="warning"
         ))
         
-        # Web 3.0 explanation of credits as platform gas
+    schema = await ad.fetch_pricing_schema(ctx)
+    credits_per_usd = int(schema.get("token_rate") or schema.get("credits_per_dollar") or ad.DEFAULT_CREDITS_PER_USD)
+    topup_rollover = bool(schema.get("topup_credits_rollover", True))
+
     credit_badges = ui.Stack(direction="h", gap=1, children=[
         ui.Badge("Execution Gas", color="green"),
-        ui.Badge("Never Expire", color="blue"),
+        ui.Badge("Never Expire" if topup_rollover else "Cycle Credits", color="blue"),
         ui.Badge("On-Demand", color="purple"),
     ])
     children.append(credit_badges)
     children.append(ui.Text(
-        "⚡ Credits = gas for Webbee actions, LLMs, and automations. "
-        "Your plan gives a monthly allowance, and extra credits can be bought anytime ($1 per 1,000 credits) to exceed plan limits."
+        "Credits = gas for Webbee actions, LLMs, and automations. "
+        f"Your plan gives a monthly allowance, and extra credits can be bought anytime ($1 per {credits_per_usd:,} credits)."
     ))
-    
-    # ── Buy Credits Preset Form ──
+
+    # -- Buy Credits Preset Form --
     _buy_form = ui.Form(
         children=[
             ui.Select(
                 param_name="tokens",
                 value="10000",
                 options=[
-                    {"value": str(n), "label": f"{n:,} credits — ${n // 1000}"}
+                    {"value": str(n), "label": f"{n:,} credits - {ad.format_usd_for_tokens(n, credits_per_usd)}"}
                     for n in (5000, 10000, 25000, 50000, 100000, 250000)
                 ]
             ),
@@ -86,7 +89,7 @@ async def build_tokens_section(ctx):
         submit_label="Buy credits"
     )
     _buy_form.props["confirm"] = (
-        "Buy these credits now? Your saved payment method will be charged at $1 per 1,000 credits."
+        f"Buy these credits now? Your saved payment method will be charged at $1 per {credits_per_usd:,} credits."
     )
     children.append(_buy_form)
     

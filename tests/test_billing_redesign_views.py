@@ -92,13 +92,28 @@ async def test_ledger_section_filters_pagination_and_drilldown_wire():
 @pytest.mark.asyncio
 async def test_ledger_entry_detail_shows_calls_and_refunds():
     ctx = make_ctx()
-    with patch("gateway_billing.get_ledger_entry", new=AsyncMock(return_value=SAMPLE_LEDGER_DETAIL)):
+    detail_with_byollm = {
+        **SAMPLE_LEDGER_DETAIL,
+        "calls": [
+            SAMPLE_LEDGER_DETAIL["calls"][0],
+            {
+                "call_id": "call_byollm_1", "at": "2026-12-29T16:14:59Z",
+                "model": "gpt-4o-custom-byollm", "provider": "openai",
+                "purpose": "turn", "kind": "work", "surface": "terminal",
+                "fresh_in": 500, "cache_read": 0, "cache_write_5m": 0, "cache_write_1h": 0,
+                "out": 120, "cost_usd": 0.0, "credits": 0, "byollm": True, "cancelled": False,
+            },
+        ],
+    }
+    with patch("gateway_billing.get_ledger_entry", new=AsyncMock(return_value=detail_with_byollm)):
         tree = await panels_ledger.build_ledger_entry_detail(ctx, entry_id=9001, period="30d")
 
     assert_valid_ui_tree(tree)
     text = " ".join(walk_strings(tree))
     assert "9001" in text
-    assert "claude-sonnet-4-6" in text
+    assert "Imperal AI" in text
+    assert "claude-sonnet-4-6" not in text
+    assert "gpt-4o-custom-byollm" in text
     assert "Refund" in text or "20" in text
 
 

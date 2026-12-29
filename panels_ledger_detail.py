@@ -13,6 +13,7 @@ from formatters import format_time_full
 import gateway_billing as gw
 from panels_ledger_helpers import (
     describe_entry,
+    display_model_name,
     fmt_signed,
     fmt_usd,
     humanize_app,
@@ -103,7 +104,10 @@ async def build_ledger_entry_detail(
         {"key": "Source / App", "value": humanize_app(detail.get("app_id"))},
     ]
     if detail.get("tool_name"):
-        kv_items.append({"key": "Tool / Function", "value": str(detail["tool_name"])})
+        cat_low = str(detail.get("category") or "").strip().lower()
+        is_sys_model = (cat_low.startswith("model") or detail.get("app_id") == "__llm__") and not detail.get("byollm")
+        tool_val = "Imperal AI" if is_sys_model else str(detail["tool_name"])
+        kv_items.append({"key": "Tool / Function", "value": tool_val})
     if detail.get("action_type"):
         kv_items.append({"key": "Action Type", "value": str(detail["action_type"])})
     if entry_turn:
@@ -227,7 +231,7 @@ async def build_ledger_entry_detail(
                 purpose = f"{purpose} [BYOLLM]"
             call_rows.append(
                 {
-                    "model": str(c.get("model") or "-"),
+                    "model": display_model_name(c.get("model"), byollm=bool(c.get("byollm"))),
                     "purpose": purpose,
                     "in": short_tokens(c.get("fresh_in")),
                     "cache": short_tokens(c.get("cache_read")),

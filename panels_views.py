@@ -168,7 +168,11 @@ async def _build_transaction_detail(event_id: str, period: str, tz: str = "UTC")
                     {"key": "Total", "value": f"{abs(amount)} credits"},
                 ], columns=3),
                 ui.Text(
-                    f"Model: {entry.get('model', '—')} ({entry.get('model_tier', '—')} tier)",
+                    "Model: " + (
+                        str(entry.get("model") or "Imperal AI")
+                        if entry.get("byollm") or entry.get("is_byollm")
+                        else "Imperal AI"
+                    ) + f" ({entry.get('model_tier', '-')} tier)",
                     variant="caption",
                 ),
             ]),
@@ -179,10 +183,10 @@ async def _build_transaction_detail(event_id: str, period: str, tz: str = "UTC")
         ui.Divider(),
         ui.Section(title="Details", children=[
             ui.KeyValue(items=[
-                {"key": "Transaction ID", "value": (entry.get("transaction_id") or "—")[:20]},
+                {"key": "Transaction ID", "value": (entry.get("transaction_id") or "-")[:20]},
                 {"key": "Event ID", "value": event_id[:20]},
                 {"key": "Type", "value": entry.get("action_type") or reason},
-                {"key": "Function", "value": tool or "—"},
+                {"key": "Function", "value": tool or "-"},
             ], columns=2),
         ]),
     ])
