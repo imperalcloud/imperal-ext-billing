@@ -1,13 +1,8 @@
 """Billing · Single-source-of-truth HTTP client for imperal-auth-gateway.
 
-Every billing figure (wallet split, local-day spend, unified ledger journal,
-ledger summary breakdown, entry drill-down, CSV export, top-up config,
-modular payment providers, pricing schema, and LLM usage) is read directly
-from imperal-auth-gateway. No direct SQL guesses, no hardcoded prices.
-
-Auth contract (gateway app/deps.py::get_user_or_service):
-  - Service mode: X-Service-Token + X-Acting-User: <imperal_id>
-  - JWT mode:     Authorization: Bearer <token>
+Reads wallet split, local-day spend, unified ledger journal, ledger summary,
+entry drill-down, CSV export, top-up config, modular payment providers,
+pricing schema, and LLM usage directly from imperal-auth-gateway.
 """
 from __future__ import annotations
 
@@ -27,27 +22,19 @@ _DEFAULT_GATEWAY_URL = "http://104.224.88.155:8085"
 
 # Supported UI period slugs -> day span (None = all time)
 PERIOD_SPANS: dict[str, int | None] = {
-    "today": 1,
-    "7d": 7,
-    "30d": 30,
-    "90d": 90,
-    "all": None,
+    "today": 1, "7d": 7, "30d": 30, "90d": 90, "all": None,
 }
 
 
 def _gateway_base(ctx: Any = None) -> str:
     billing = getattr(ctx, "billing", None)
     url = getattr(billing, "_gateway_url", "") if billing is not None else ""
-    if not url:
-        url = os.environ.get("IMPERAL_GATEWAY_URL", _DEFAULT_GATEWAY_URL)
-    return url.rstrip("/")
+    return (url or os.environ.get("IMPERAL_GATEWAY_URL", _DEFAULT_GATEWAY_URL)).rstrip("/")
 
 
 def _user_id(ctx: Any = None) -> str:
     user = getattr(ctx, "user", None)
-    if user is None:
-        return ""
-    return str(getattr(user, "imperal_id", "") or getattr(user, "id", "") or "")
+    return str(getattr(user, "imperal_id", "") or getattr(user, "id", "") or "") if user is not None else ""
 
 
 def _auth_headers(ctx: Any = None, *, require_user: bool = True) -> dict[str, str]:
@@ -65,32 +52,20 @@ def _auth_headers(ctx: Any = None, *, require_user: bool = True) -> dict[str, st
                 return hdrs
         except Exception:
             pass
-
     svc_token = os.environ.get("AUTH_SERVICE_TOKEN", "")
-    headers: dict[str, str] = {}
-    if svc_token:
-        headers["X-Service-Token"] = svc_token
-        uid = _user_id(ctx)
-        if uid:
-            headers["X-Acting-User"] = uid
+    if not svc_token:
+        return {}
+    headers = {"X-Service-Token": svc_token}
+    uid = _user_id(ctx)
+    if uid:
+        headers["X-Acting-User"] = uid
     return headers
 
 
 def period_to_date_range(
-    period: str,
-    tz_name: str = "UTC",
-    *,
-    now: datetime | None = None,
+    period: str, tz_name: str = "UTC", *, now: datetime | None = None,
 ) -> tuple[str | None, str | None]:
-    """Translate a period slug into (from_iso, to_iso) local dates for the gateway.
-
-    Matches gateway app/billing/spend.py & ledger.py inclusive [from, to] semantics:
-      - "today" -> (today, today)
-      - "7d"    -> (today - 6d, today)
-      - "30d"   -> (today - 29d, today)
-      - "90d"   -> (today - 89d, today)
-      - "all"   -> (None, None)
-    """
+    """Translate a period slug into inclusive local (from_iso, to_iso) dates."""
     span = PERIOD_SPANS.get(period, 30)
     if span is None:
         return None, None
@@ -98,10 +73,8 @@ def period_to_date_range(
         zone: Any = ZoneInfo(tz_name or "UTC")
     except Exception:
         zone = timezone.utc
-    now_utc = now or datetime.now(timezone.utc)
-    today = now_utc.astimezone(zone).date()
-    start = today - timedelta(days=span - 1)
-    return start.isoformat(), today.isoformat()
+    today = (now or datetime.now(timezone.utc)).astimezone(zone).date()
+    return (today - timedelta(days=span - 1)).isoformat(), today.isoformat()
 
 
 def _qs(**params: Any) -> str:
@@ -109,14 +82,8 @@ def _qs(**params: Any) -> str:
     return ("?" + urlencode(clean)) if clean else ""
 
 
-async def _get_json(
-    ctx: Any,
-    path: str,
-    *,
-    timeout: float = 8.0,
-    require_user: bool = True,
-) -> Any | None:
-    """Best-effort GET returning parsed JSON, or None on any transport/HTTP failure."""
+async def _get_json(ctx: Any, path: str, *, timeout: float = 8.0, require_user: bool = True) -> Any | None:
+    """Best-effort GET returning parsed JSON, or None on transport/HTTP error."""
     headers = _auth_headers(ctx, require_user=require_user)
     if require_user and not headers:
         return None
@@ -131,13 +98,7 @@ async def _get_json(
     return None
 
 
-async def _get_text(
-    ctx: Any,
-    path: str,
-    *,
-    timeout: float = 15.0,
-    require_user: bool = True,
-) -> str | None:
+async def _get_text(ctx: Any, path: str, *, timeout: float = 15.0, require_user: bool = True) -> str | None:
     headers = _auth_headers(ctx, require_user=require_user)
     if require_user and not headers:
         return None
@@ -197,6 +158,24 @@ async def get_spend(
     return data if isinstance(data, dict) and "totals" in data else None
 
 
+def _ledger_params(
+    *,
+    start: str | None = None,
+    end: str | None = None,
+    category: str | None = None,
+    app_id: str | None = None,
+    op: str | None = None,
+    turn_id: str | None = None,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    params: dict[str, Any] = dict(extra or {})
+    for k, v in (("from", start), ("to", end), ("category", category),
+                 ("app_id", app_id), ("op", op), ("turn_id", turn_id)):
+        if v:
+            params[k] = v
+    return params
+
+
 async def get_ledger(
     ctx: Any,
     *,
@@ -210,23 +189,13 @@ async def get_ledger(
     limit: int = 50,
 ) -> dict | None:
     """GET /v1/billing/ledger -> {items: [...], next_cursor, page_size, timezone}."""
-    params: dict[str, Any] = {"limit": max(1, min(int(limit), 200))}
-    if start:
-        params["from"] = start
-    if end:
-        params["to"] = end
-    if category:
-        params["category"] = category
-    if app_id:
-        params["app_id"] = app_id
-    if op:
-        params["op"] = op
-    if turn_id:
-        params["turn_id"] = turn_id
+    extra: dict[str, Any] = {"limit": max(1, min(int(limit), 200))}
     if cursor:
-        params["cursor"] = cursor
-    qs = "?" + urlencode(params)
-    data = await _get_json(ctx, f"/v1/billing/ledger{qs}")
+        extra["cursor"] = cursor
+    params = _ledger_params(
+        start=start, end=end, category=category, app_id=app_id, op=op, turn_id=turn_id, extra=extra,
+    )
+    data = await _get_json(ctx, f"/v1/billing/ledger?{urlencode(params)}")
     return data if isinstance(data, dict) and "items" in data else None
 
 
@@ -242,23 +211,12 @@ async def get_ledger_summary(
     turn_id: str | None = None,
 ) -> dict | None:
     """GET /v1/billing/ledger/summary -> {group_by, from, to, items, total, timezone}."""
-    if group_by not in ("category", "app", "day", "turn"):
-        group_by = "category"
-    params: dict[str, Any] = {"group_by": group_by}
-    if start:
-        params["from"] = start
-    if end:
-        params["to"] = end
-    if category:
-        params["category"] = category
-    if app_id:
-        params["app_id"] = app_id
-    if op:
-        params["op"] = op
-    if turn_id:
-        params["turn_id"] = turn_id
-    qs = "?" + urlencode(params)
-    data = await _get_json(ctx, f"/v1/billing/ledger/summary{qs}")
+    gb = group_by if group_by in ("category", "app", "day", "turn") else "category"
+    params = _ledger_params(
+        start=start, end=end, category=category, app_id=app_id, op=op, turn_id=turn_id,
+        extra={"group_by": gb},
+    )
+    data = await _get_json(ctx, f"/v1/billing/ledger/summary?{urlencode(params)}")
     return data if isinstance(data, dict) and "items" in data else None
 
 
@@ -279,19 +237,7 @@ async def export_ledger_csv(
     turn_id: str | None = None,
 ) -> str | None:
     """GET /v1/billing/ledger/export.csv -> CSV string from the canonical gateway ledger."""
-    params: dict[str, Any] = {}
-    if start:
-        params["from"] = start
-    if end:
-        params["to"] = end
-    if category:
-        params["category"] = category
-    if app_id:
-        params["app_id"] = app_id
-    if op:
-        params["op"] = op
-    if turn_id:
-        params["turn_id"] = turn_id
+    params = _ledger_params(start=start, end=end, category=category, app_id=app_id, op=op, turn_id=turn_id)
     qs = ("?" + urlencode(params)) if params else ""
     return await _get_text(ctx, f"/v1/billing/ledger/export.csv{qs}")
 

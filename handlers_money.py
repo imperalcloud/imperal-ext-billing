@@ -23,23 +23,20 @@ _SELF_SERVICE_PLANS = ("pro", "business")
 
 
 def _blocked_plan_error(plan_id: str):
-    """Return an ActionResult.error if `plan_id` is a NAMED plan that isn't
-    self-service (free/enterprise/etc.); else None. Catalog UUIDs (which contain
-    '-') pass through — the panel only ever sends Pro/Business ids, and the
-    gateway is the final authority on those."""
+    """Return ActionResult.error if plan_id is a non-self-service named plan; else None."""
     key = (plan_id or "").strip().lower()
     if not key or "-" in key or key in _SELF_SERVICE_PLANS:
         return None
     if key == "free":
         return ActionResult.error(
             "Downgrading to the Free plan isn't available here. To stop paying, "
-            "cancel your plan — it stays active until the end of the period, then "
+            "cancel your plan - it stays active until the end of the period, then "
             "reverts to Free automatically.")
     if key == "enterprise":
         return ActionResult.error(
-            "Enterprise is by agreement only — contact us and we'll set it up for you.")
+            "Enterprise is by agreement only - contact us and we'll set it up for you.")
     return ActionResult.error(
-        f"Only Pro and Business can be switched to here — '{plan_id}' isn't a self-service plan.")
+        f"Only Pro and Business can be switched to here - '{plan_id}' isn't a self-service plan.")
 
 
 class ChangePlanParams(BaseModel):
@@ -52,17 +49,9 @@ class PaymentMethodIdParams(BaseModel):
 
 
 class BuyTokensParams(BaseModel):
-    # Preset or explicit token count. Default keeps empty panel submits safe;
-    # custom_tokens (when filled) overrides the preset selection.
     tokens: int = Field(default=10000, gt=0, description="How many credits to buy (preset or explicit).")
-    custom_tokens: str = Field(
-        default="",
-        description="Optional custom credit amount typed by the user (overrides preset tokens).",
-    )
-    provider: str = Field(
-        default="",
-        description="Optional payment provider id (e.g. stripe, paypal, cryptomus). Empty = platform default.",
-    )
+    custom_tokens: str = Field(default="", description="Optional custom credit amount (overrides preset tokens).")
+    provider: str = Field(default="", description="Optional payment provider id (e.g. stripe, paypal, cryptomus).")
 
 
 def _detail(e: httpx.HTTPStatusError) -> str:
@@ -82,11 +71,8 @@ async def _change_plan(ctx, plan_id: str, period: str) -> ActionResult:
         msg = _detail(e)
         log.warning("change_plan %s failed: %s", plan_id, msg)
         if "from checkout" in msg:
-            # Gateway 409: no active paid plan to change FROM — a first
-            # subscription needs the card-capture checkout, which lives in the
-            # billing panel (the Subscribe button opens it in the browser).
             return ActionResult.error(
-                "You don't have a paid plan yet, so there's nothing to change — "
+                "You don't have a paid plan yet, so there's nothing to change - "
                 "a first subscription takes one quick card step in checkout. "
                 "Open the Billing panel and press Subscribe on the plan you want.")
         return ActionResult.error(msg)
@@ -100,7 +86,7 @@ async def _change_plan(ctx, plan_id: str, period: str) -> ActionResult:
     elif r.pending:
         summary = f"Scheduled: you'll move to {r.plan} on {r.effective_at or 'your renewal date'}."
     else:
-        summary = f"Done — you're on the {r.plan} plan now."
+        summary = f"Done - you're on the {r.plan} plan now."
     return ActionResult.success(data=data, summary=summary)
 
 
@@ -284,13 +270,9 @@ async def fn_buy_tokens(ctx, params: BuyTokensParams) -> ActionResult:
         return ActionResult.error(f"Could not buy credits: {e}")
 
     data = TokenPurchaseOutcome(
-        tokens=tokens,
-        price_cents=price_cents,
-        provider=provider_id,
-        succeeded=succeeded,
-        requires_action=requires_action,
-        payment_intent_id=pi_id,
-        redirect_url=redirect_url,
+        tokens=tokens, price_cents=price_cents, provider=provider_id,
+        succeeded=succeeded, requires_action=requires_action,
+        payment_intent_id=pi_id, redirect_url=redirect_url,
     )
     price_str = f"${price_cents / 100:,.2f}"
     card_ui = None
@@ -303,12 +285,7 @@ async def fn_buy_tokens(ctx, params: BuyTokensParams) -> ActionResult:
             subtitle=f"{tokens:,} credits - {price_str} via {provider_id.title()}",
             content=ui.Stack(direction="v", gap=2, children=[
                 ui.Text("Click below to finish checkout with your selected payment provider."),
-                ui.Button(
-                    "Open payment page",
-                    icon="ExternalLink",
-                    variant="primary",
-                    on_click=ui.Open(url=redirect_url),
-                ),
+                ui.Button("Open payment page", icon="ExternalLink", variant="primary", on_click=ui.Open(url=redirect_url)),
             ]),
         )
     elif requires_action:
