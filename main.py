@@ -9,7 +9,7 @@ for _m in [k for k in sys.modules if k in (
     "handlers", "handlers_payment", "handlers_money", "handlers_bulk", "handlers_account", "skeleton",
     "queries", "queries_analytics", "queries_llm_usage", "models", "models_account", "account_data", "formatters",
     "tray",
-    "panels", "panels_topup", "panels_analytics", "panels_ledger",
+    "panels", "view_specs", "panels_topup", "panels_analytics", "panels_ledger",
     "panels_account", "panels_account_sections", "panels_dashboard", "panels_tabs", "panels_tabs_helpers",
     "panels_tabs_llm", "panels_views",
     "panels_center", "panels_right",
@@ -29,3 +29,6 @@ import panels             # noqa: F401
 import panels_dashboard   # noqa: F401
 import panels_tabs        # noqa: F401
 import panels_views       # noqa: F401
+
+from view_specs import register_view_specs  # noqa: E402
+register_view_specs(ext)

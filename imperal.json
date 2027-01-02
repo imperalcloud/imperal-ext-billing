@@ -4554,5 +4554,248 @@
       "stale_while_revalidate": true,
       "cache_ttl": 60
     }
+  ],
+  "views": [
+    {
+      "schema_version": 1,
+      "view_id": "billing_sidebar",
+      "title": "Billing",
+      "subtitle": "Credits balance and active vault plan",
+      "slot": "left",
+      "icon": "CreditCard",
+      "layout": "detail",
+      "source": {
+        "kind": "command",
+        "command": "get_balance",
+        "filters": {}
+      },
+      "columns": [],
+      "fields": [
+        {
+          "name": "balance",
+          "label": "Available Credits",
+          "kind": "number",
+          "required": false,
+          "placeholder": "",
+          "description": "",
+          "options": [],
+          "readonly": true
+        },
+        {
+          "name": "plan",
+          "label": "Current Plan",
+          "kind": "text",
+          "required": false,
+          "placeholder": "",
+          "description": "",
+          "options": [],
+          "readonly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "buy_tokens",
+          "label": "Top Up Credits",
+          "command": "buy_tokens",
+          "params": {},
+          "variant": "primary",
+          "icon": "Plus",
+          "destructive": false,
+          "scope": "global"
+        },
+        {
+          "id": "change_plan",
+          "label": "Change Plan",
+          "command": "change_plan",
+          "params": {},
+          "variant": "secondary",
+          "destructive": false,
+          "scope": "global"
+        }
+      ],
+      "blocks": [],
+      "refresh": "on_signal",
+      "refresh_signals": [
+        "billing.balance_updated"
+      ],
+      "center_overlay": false,
+      "priority": "critical",
+      "skeleton": {
+        "variant": "kv",
+        "rows": 4
+      }
+    },
+    {
+      "schema_version": 1,
+      "view_id": "billing_dashboard",
+      "title": "Billing & Usage",
+      "subtitle": "Modular payment providers, credit ledger, and plans",
+      "slot": "center",
+      "icon": "Wallet",
+      "layout": "dashboard",
+      "columns": [],
+      "fields": [],
+      "actions": [
+        {
+          "id": "topup",
+          "label": "Add Credits",
+          "command": "buy_tokens",
+          "params": {},
+          "variant": "primary",
+          "icon": "Plus",
+          "destructive": false,
+          "scope": "global"
+        },
+        {
+          "id": "manage_plan",
+          "label": "Plans",
+          "command": "change_plan",
+          "params": {},
+          "variant": "secondary",
+          "destructive": false,
+          "scope": "global"
+        }
+      ],
+      "blocks": [
+        {
+          "id": "balance_metrics",
+          "kind": "metrics",
+          "title": "Wallet Overview",
+          "source": {
+            "kind": "command",
+            "command": "get_balance",
+            "filters": {}
+          },
+          "columns": [],
+          "fields": [],
+          "actions": [],
+          "priority": "critical",
+          "skeleton": {
+            "variant": "metrics",
+            "rows": 2,
+            "columns": 3
+          }
+        },
+        {
+          "id": "ledger_table",
+          "kind": "table",
+          "title": "Credit Ledger",
+          "source": {
+            "kind": "command",
+            "command": "get_ledger",
+            "filters": {},
+            "limit": 50
+          },
+          "columns": [
+            {
+              "key": "created_at",
+              "label": "Date",
+              "kind": "date",
+              "sortable": true,
+              "align": "left"
+            },
+            {
+              "key": "reason",
+              "label": "Reason",
+              "kind": "badge",
+              "sortable": false,
+              "align": "left"
+            },
+            {
+              "key": "delta",
+              "label": "Credits",
+              "kind": "number",
+              "sortable": false,
+              "align": "right"
+            },
+            {
+              "key": "balance_after",
+              "label": "Balance",
+              "kind": "number",
+              "sortable": false,
+              "align": "right"
+            }
+          ],
+          "fields": [],
+          "actions": [
+            {
+              "id": "export_csv",
+              "label": "Export CSV",
+              "command": "export_csv",
+              "params": {},
+              "variant": "secondary",
+              "icon": "Download",
+              "destructive": false,
+              "scope": "global"
+            }
+          ],
+          "priority": "normal",
+          "skeleton": {
+            "variant": "table",
+            "rows": 6,
+            "columns": 4
+          }
+        },
+        {
+          "id": "payments_table",
+          "kind": "table",
+          "title": "Payment History",
+          "source": {
+            "kind": "command",
+            "command": "list_payments",
+            "filters": {},
+            "limit": 25
+          },
+          "columns": [
+            {
+              "key": "created_at",
+              "label": "Date",
+              "kind": "date",
+              "sortable": false,
+              "align": "left"
+            },
+            {
+              "key": "provider",
+              "label": "Provider",
+              "kind": "badge",
+              "sortable": false,
+              "align": "left"
+            },
+            {
+              "key": "amount_usd",
+              "label": "Amount",
+              "kind": "currency",
+              "sortable": false,
+              "align": "right"
+            },
+            {
+              "key": "status",
+              "label": "Status",
+              "kind": "badge",
+              "sortable": false,
+              "align": "left"
+            }
+          ],
+          "fields": [],
+          "actions": [],
+          "priority": "deferred",
+          "skeleton": {
+            "variant": "table",
+            "rows": 4,
+            "columns": 4
+          }
+        }
+      ],
+      "refresh": "on_signal",
+      "refresh_signals": [
+        "billing.balance_updated"
+      ],
+      "center_overlay": false,
+      "priority": "normal",
+      "skeleton": {
+        "variant": "card",
+        "rows": 4
+      }
+    }
   ]
 }
